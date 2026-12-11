@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [v0.11.0] - 2026-12-11
 
 ### Added
 * The user guide says which files a field of view's folder may hold, at the least and at the most ([issue 22](https://github.com/gerlichlab/looptrace-regionals-vis/issues/22)). A single table of one of the three kinds, with a spot, gives a layer; a folder of which no table gives a layer opens nothing. One table of each kind gives at most five layers; beside them a folder may hold any number of files the plugin doesn't read, and at most one CSV file named as a table of regional spots of none of the three kinds. A second table of one kind, or a second such file, makes the plugin refuse the folder.
