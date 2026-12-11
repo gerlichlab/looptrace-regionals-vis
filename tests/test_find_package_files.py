@@ -34,11 +34,14 @@ gen_non_extant_resource_folder = st.text(
 )
 
 
-@pytest.mark.parametrize("subfolder", ["examples", "examples/legacy"])
-def test_package_example_files_count(subfolder):
+# The example folder's three tables, its record of its image store and its README, and
+# the legacy folder's three tables. A folder, such as the example's store, is no file.
+@pytest.mark.parametrize(
+    ("subfolder", "exp_file_count"), [("examples", 5), ("examples/legacy", 3)]
+)
+def test_package_example_files_count(subfolder, exp_file_count):
     """Test various properties of the finding of package example files."""
     examples = find_package_files(subfolder)
-    exp_file_count = 3
     assert len(examples) == exp_file_count, (
         f"Expected {exp_file_count} example files but got {len(examples)}"
     )

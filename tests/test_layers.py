@@ -6,6 +6,7 @@ import json
 from typing import Any, cast
 
 import pytest
+from looptrace_layout import copy_tables
 
 from looptrace_regionals_vis import get_package_examples_folder
 from looptrace_regionals_vis.colors import (
@@ -64,7 +65,8 @@ def determine_parameters(folder) -> list[LayerParams]:
         layers = read(folder)
     except ValueError as e:
         raise RuntimeError("Expected successful data parse but didn't get it!") from e
-    return [params for _, params, _ in layers]
+    # The 0.27.0 example opens with its image too: the spots' layers alone.
+    return [params for _, params, kind in layers if kind == "shapes"]
 
 
 # Spots outside every nucleus are labeled by the rules of those inside one
@@ -229,7 +231,7 @@ def layer_digests(folder) -> dict[str, str]:
 @pytest.mark.parametrize("settings", V0_11_0_LAYER_DIGESTS)
 @pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
 def test_the_example_folders_give_the_layers_v0_11_0_gave(
-    naming, settings, monkeypatch
+    naming, settings, monkeypatch, tmp_path
 ):
     for name in (
         "LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS",
@@ -239,7 +241,10 @@ def test_the_example_folders_give_the_layers_v0_11_0_gave(
             monkeypatch.setenv(name, "1")
         else:
             monkeypatch.delenv(name, raising=False)
-    assert layer_digests(EXAMPLE_FOLDERS[naming]) == V0_11_0_LAYER_DIGESTS[settings]
+    # The tables alone, in pixels: the 0.27.0 example's store would put its spots in
+    # the image's frame.
+    tables = copy_tables(EXAMPLE_FOLDERS[naming], tmp_path / "P0001")
+    assert layer_digests(tables) == V0_11_0_LAYER_DIGESTS[settings]
 
 
 @pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
@@ -249,7 +254,9 @@ def test_each_shape_has_its_label(naming, monkeypatch):
     folder = EXAMPLE_FOLDERS[naming]
     read = get_reader(folder)
     assert read is not None
-    for data, params, _ in read(folder):
+    for data, params, kind in read(folder):
+        if kind != "shapes":
+            continue
         features = cast("dict[str, list[str]]", params["features"])
         shape_types = cast("list[str]", params["shape_type"])
         assert len(features["label"]) == len(data) == len(shape_types)

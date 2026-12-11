@@ -17,6 +17,9 @@ There is nothing else to drag: the image and the spots come from the plugin, in 
 1. Use the sliders to adjust $z$ position (top) or timepoint (bottom).
 1. Once you're finished viewing a particular FOV, select all layers and click the garbage can icon to remove them, then repeat the process for the next FOV of interest.
 
+To try one drop without a `looptrace` run, drag the plugin's [example folder](../looptrace_regionals_vis/examples/), `looptrace_regionals_vis/examples`, and go to timepoint 79: it holds a field of view's tables, a made-up image store and the record of it (see [its README](../looptrace_regionals_vis/examples/README.md)). 
+Its `legacy` folder, which names no image store, opens as a folder from before 0.27.0 does.
+
 #### A folder from `looptrace` before 0.27.0
 A folder that names no image store, as those `looptrace` wrote before 0.27.0, opens as it did before: the spots alone, in pixels, with a channel axis, and a notification in napari's window that says so. 
 To see them on the image, drag the FOV's image array into napari too, and open it with napari builtins: the folder `0` in the FOV's store, e.g. `[EXPERIMENT]/images_zarr3/seq_images_zarr/P0001.zarr/0` (`images_zarr/` before `looptrace` v0.25.0). 

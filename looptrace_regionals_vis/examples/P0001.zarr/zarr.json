@@ -1,0 +1,67 @@
+{
+  "attributes": {
+    "ome": {
+      "version": "0.5",
+      "multiscales": [
+        {
+          "name": "seq_images_zarr_P0001.zarr",
+          "datasets": [
+            {
+              "path": "0",
+              "coordinateTransformations": [
+                {
+                  "type": "scale",
+                  "scale": [
+                    1.0,
+                    1.0,
+                    0.3,
+                    0.1075,
+                    0.1075
+                  ]
+                }
+              ]
+            }
+          ],
+          "axes": [
+            {
+              "name": "t",
+              "type": "time",
+              "unit": "minute"
+            },
+            {
+              "name": "c",
+              "type": "channel"
+            },
+            {
+              "name": "z",
+              "type": "space",
+              "unit": "micrometer"
+            },
+            {
+              "name": "y",
+              "type": "space",
+              "unit": "micrometer"
+            },
+            {
+              "name": "x",
+              "type": "space",
+              "unit": "micrometer"
+            }
+          ]
+        }
+      ]
+    },
+    "metadata": {
+      "channelCount": 2,
+      "channel_0": {
+        "name": "Cy5"
+      },
+      "channel_1": {
+        "name": "Cy3"
+      }
+    },
+    "looptrace_conversion_complete": true
+  },
+  "zarr_format": 3,
+  "node_type": "group"
+}

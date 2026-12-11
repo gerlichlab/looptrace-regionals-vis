@@ -171,3 +171,8 @@ ignore = [
     "N802",  # Function name `...` should be lowercase
     "S101",  # Use of `assert` detected
 ]
+"scripts/*" = [
+    # A script run by hand, not a module of the package, which says what it wrote.
+    "INP001", # File `...` is part of an implicit namespace package. Add an `__init__.py`.
+    "T201", # `print` found
+]

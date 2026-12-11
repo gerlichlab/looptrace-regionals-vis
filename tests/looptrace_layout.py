@@ -248,3 +248,16 @@ def make_experiment(
     if record:
         write_record(fov_folder, store=store.absolute().as_posix(), shape=shape)
     return Experiment(root=root, store=store, fov_folder=fov_folder, pixels=pixels)
+
+
+def copy_tables(folder: Path, target: Path) -> Path:
+    """Copy a folder's tables alone, without its record of the image store or the store.
+
+    The bundled example folder holds a store and a record of it, so it opens with its
+    image; a copy of its tables opens in pixels, as a folder from before looptrace
+    0.27.0 does, which the tests of the tables' reading compare with the legacy tables.
+    """
+    target.mkdir(parents=True, exist_ok=True)
+    for table in sorted(folder.glob("*.csv")):
+        (target / table.name).write_bytes(table.read_bytes())
+    return target

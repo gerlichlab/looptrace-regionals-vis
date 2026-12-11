@@ -3,6 +3,7 @@
 import json
 import shutil
 import warnings
+from pathlib import Path
 from typing import Any, cast
 
 import dask.array as da
@@ -17,10 +18,15 @@ from looptrace_layout import (
     write_store,
 )
 
+from looptrace_regionals_vis import get_package_examples_folder
 from looptrace_regionals_vis.image_store import (
     IMAGE_AXES,
     ImageStoreError,
+    find_store,
     open_store,
+    read_record,
+    record_paths,
+    store_shape,
 )
 from looptrace_regionals_vis.reader import PixelModeWarning, get_reader
 
@@ -318,3 +324,33 @@ def test_a_folder_without_spots_or_record_gives_no_note(tmp_path):
         warnings.simplefilter("always")
         assert read(tmp_path) == []
     assert not caught
+
+
+# The bundled example
+
+
+def test_the_example_folder_opens_with_its_store_s_copy():
+    examples = get_package_examples_folder()
+    record = read_record(record_paths(examples)[0])
+    # The recorded path is the cluster's, which no user's machine has.
+    assert not Path(record.path).exists()
+    search = find_store(examples, record)
+    assert search.store == examples / "P0001.zarr"
+    assert record.shape == store_shape(examples / "P0001.zarr")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        layers = read(examples)
+    assert not [w for w in caught if issubclass(w.category, PixelModeWarning)]
+    images = by_type(layers, "image")
+    assert [(p["name"], p["visible"]) for _, p in images] == [
+        ("image (channel 0, Cy5)", True),
+        ("image (channel 1, Cy3)", False),
+    ]
+    for data, params in by_type(layers, "shapes"):
+        assert params["scale"] == (1.0, 0.3, 0.1075, 0.1075)
+        assert all(len(vertex) == len(IMAGE_AXES) for shape in data for vertex in shape)
+
+
+def test_the_legacy_example_folder_opens_in_pixels_with_a_note():
+    note = read_with_one_note(get_package_examples_folder() / "legacy")
+    assert "names no image store" in note

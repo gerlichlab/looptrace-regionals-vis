@@ -15,6 +15,8 @@ import numpy as np
 import pytest
 from looptrace_layout import MARKER, Spot, make_experiment
 
+from looptrace_regionals_vis import get_package_examples_folder
+
 pytest.importorskip("napari")
 npe2 = pytest.importorskip("npe2")
 ViewerModel = pytest.importorskip("napari.components").ViewerModel
@@ -148,3 +150,35 @@ def test_a_hidden_channel_s_layer_is_hidden_in_napari(tmp_path):
     viewer.open(str(exp.fov_folder), plugin=PLUGIN)
     images = [layer for layer in viewer.layers if layer._type_string == "image"]  # noqa: SLF001
     assert [layer.visible for layer in images] == [False, True, False]
+
+
+def test_every_spot_of_the_bundled_example_sits_on_its_spot_in_the_image():
+    """The example's store holds a Gaussian at each spot's center, in its channel."""
+    folder = get_package_examples_folder()
+    viewer = ViewerModel()
+    viewer.open(str(folder), plugin=PLUGIN)
+    images = {
+        layer.metadata["channel"]: layer
+        for layer in viewer.layers
+        if layer._type_string == "image"  # noqa: SLF001
+    }
+    on_spots = 0
+    for layer in viewer.layers:
+        if layer._type_string != "shapes":  # noqa: SLF001
+            continue
+        for shape, shape_type in zip(layer.data, layer.shape_type, strict=True):
+            # Every spot of the example is in channel 0.
+            image = images[0]
+            for vertex in shape:
+                world = layer.data_to_world(vertex)
+                np.testing.assert_allclose(
+                    image.world_to_data(world), vertex, atol=1e-9
+                )
+            if shape_type != "rectangle":
+                continue
+            center = np.mean(shape, axis=0)
+            t, z, y, x = np.round(image.world_to_data(layer.data_to_world(center)))
+            # A Gaussian of 900 at the center: its nearest voxel holds well over half.
+            assert int(np.asarray(image.data[int(t), int(z), int(y), int(x)])) > 450  # noqa: PLR2004
+            on_spots += 1
+    assert on_spots > 0

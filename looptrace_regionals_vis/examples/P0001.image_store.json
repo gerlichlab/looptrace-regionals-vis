@@ -1,0 +1,10 @@
+{
+  "image_store": "/groups/example_lab/experiments/example/images_zarr3/seq_images_zarr/P0001.zarr",
+  "image_shape": [
+    80,
+    2,
+    30,
+    1714,
+    1760
+  ]
+}

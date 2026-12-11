@@ -24,8 +24,12 @@ from looptrace_regionals_vis.roi import (
 )
 
 # The example folder's tables, named as looptrace 0.27.0 names them, and the same
-# spots in the tables of a release before v0.24, named as it named them and their columns
-EXAMPLE_FILES: list[Path] = list_package_example_files()
+# spots in the tables of a release before v0.24, named as it named them and their
+# columns. Beside its tables, the example folder holds a README and a record of its
+# image store.
+EXAMPLE_FILES: list[Path] = sorted(
+    p for p in list_package_example_files() if p.suffix == ".csv"
+)
 LEGACY_EXAMPLES_FOLDER: Path = get_package_examples_folder() / "legacy"
 LEGACY_EXAMPLE_FILES: list[Path] = sorted(LEGACY_EXAMPLES_FOLDER.iterdir())
 ROI_TYPES_BY_FILE_TYPE: dict[InputFileContentType, set[type]] = {
@@ -67,7 +71,8 @@ def test_package_examples_give_a_layer_for_each_kind_of_spot(examples_folder):
     read_data = get_reader(examples_folder)
     assert read_data is not None
     layers = read_data(examples_folder)
-    assert len(layers) == NUM_ROI_TYPES
+    # The 0.27.0 example opens with its image too, a layer per channel.
+    assert len([kind for _, _, kind in layers if kind == "shapes"]) == NUM_ROI_TYPES
 
 
 def test_path_which_is_not_extant_directory_cannot_be_parsed(tmp_path):

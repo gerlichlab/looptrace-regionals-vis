@@ -42,9 +42,16 @@ class FileTypeInferenceParameterization:
 
 @pytest.mark.parametrize(
     "filepath",
-    [*find_package_files("examples"), *find_package_files("examples/legacy")],
+    [
+        p
+        for p in [
+            *find_package_files("examples"),
+            *find_package_files("examples/legacy"),
+        ]
+        if p.suffix == ".csv"
+    ],
 )
-def test_each_package_example_is_resolvable(filepath):
+def test_each_package_example_table_is_resolvable(filepath):
     assert InputFileContentType.from_filepath(filepath) is not None, (
         f"Could not infer processing status from filepath: {filepath}"
     )

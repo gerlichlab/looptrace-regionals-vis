@@ -8,6 +8,7 @@ earlier releases name them.
 from pathlib import Path
 
 import pytest
+from looptrace_layout import copy_tables
 
 from looptrace_regionals_vis import get_package_examples_folder
 from looptrace_regionals_vis.bounding_box import BoundingBox3D
@@ -138,10 +139,13 @@ def test_spots_with_trace_ids_are_parsed(naming):
     )
 
 
-def test_the_two_namings_give_the_same_layers():
+def test_the_two_namings_give_the_same_layers(tmp_path):
     def layers_by_name(folder: Path):
         read_data = get_reader(folder)
         assert read_data is not None
         return {params["name"]: (data, params) for data, params, _ in read_data(folder)}
 
-    assert layers_by_name(EXAMPLES_FOLDER) == layers_by_name(LEGACY_EXAMPLES_FOLDER)
+    # The 0.27.0 example's tables alone, without its store, open in pixels as the
+    # legacy tables do.
+    tables = copy_tables(EXAMPLES_FOLDER, tmp_path / "P0001")
+    assert layers_by_name(tables) == layers_by_name(LEGACY_EXAMPLES_FOLDER)
