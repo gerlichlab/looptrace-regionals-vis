@@ -172,3 +172,75 @@ def test_repeated_data_processing_status_in_folder_to_read_prevents_parse(
         (tmp_path / fn).touch()
     result = get_reader(wrap(tmp_path))
     assert check_result(result)
+
+
+# The smallest and the largest folder, as the user guide describes them
+
+
+def kind_of(path: Path) -> InputFileContentType:
+    kind = InputFileContentType.from_filepath(path)
+    assert kind is not None
+    return kind
+
+
+@pytest.mark.parametrize("example_file", EXAMPLE_FILES, ids=lambda p: kind_of(p).name)
+def test_a_single_table_gives_the_layers_of_its_kind(tmp_path, example_file):
+    shutil.copy(example_file, tmp_path)
+    read_data = get_reader(tmp_path)
+    assert read_data is not None
+    layers = read_data(tmp_path)
+    assert {params["name"] for _, params, _ in layers} == {
+        t.__name__ for t in ROI_TYPES_BY_FILE_TYPE[kind_of(example_file)]
+    }
+
+
+@pytest.mark.parametrize("content", ["", "header"])
+def test_a_folder_without_a_spot_gives_no_layer(tmp_path, content):
+    for fp in EXAMPLE_FILES:
+        text = fp.read_text().splitlines()[0] + "\n" if content == "header" else ""
+        (tmp_path / fp.name).write_text(text)
+    read_data = get_reader(tmp_path)
+    assert read_data is not None
+    assert read_data(tmp_path) == []
+
+
+def test_an_empty_folder_gives_no_layer(tmp_path):
+    read_data = get_reader(tmp_path)
+    assert read_data is not None
+    assert read_data(tmp_path) == []
+
+
+def fill_the_largest_folder(folder: Path) -> None:
+    """Write one table of each kind, and the files beside them the plugin doesn't read."""
+    for fp in EXAMPLE_FILES:
+        shutil.copy(fp, folder)
+    (folder / "notes.txt").write_text("text")
+    (folder / "P0001.regional_spots.with_trace_ids.CSV").write_text("text")
+    (folder / "summary.csv").write_text("a,b\n1,2\n")
+    (folder / "sub").mkdir()
+    for fp in EXAMPLE_FILES:
+        shutil.copy(fp, folder / "sub")
+    (folder / "P0001.regional_spots.proximity_assessed.csv").write_text("a\n1\n")
+
+
+def test_the_largest_folder_gives_every_layer(tmp_path):
+    fill_the_largest_folder(tmp_path)
+    read_data = get_reader(tmp_path)
+    assert read_data is not None
+    assert len(read_data(tmp_path)) == NUM_ROI_TYPES
+
+
+@pytest.mark.parametrize(
+    "extra_file",
+    [
+        # A second table of a kind
+        "P0001.regional_spots.proximity_assessed.again.with_trace_ids.csv",
+        "P0001_rois.with_trace_ids.csv",
+        # A second table of regional spots of none of the three kinds
+        "P0001.regional_spots.proximity_assessed.post_merge.csv",
+    ],
+)
+def test_a_folder_larger_than_the_largest_is_refused(tmp_path, extra_file):
+    fill_the_largest_folder(tmp_path)
+    (tmp_path / extra_file).write_text("a\n1\n")
+    assert get_reader(tmp_path) is None

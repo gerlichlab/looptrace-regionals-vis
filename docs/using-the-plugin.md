@@ -47,8 +47,8 @@ Some spots are labeled:
 * For the retained spots inside a nucleus (pink or yellow), you should see the ID of the trace each belongs to (`t=<trace ID>`). The spots outside every nucleus (orange) have no label.
 
 ### Necessary data files
-1. 1 ZARR per field of view you wish to view, named like `P0001.zarr`
-1. 0 or 1 files of each of the following types, per field of view, organized into a folder that has the same field of view name as the ZARR, e.g. `P0001`. There must be at least 1 of these 3 files present:
+1. The image array of each field of view you wish to view, `P0001.zarr/0` (see the [quickstart](#quickstart))
+1. A folder of the field of view's tables of regional spots, named for the field of view, e.g. `P0001`, with at most one table of each of these kinds (see [the smallest and the largest folder](#the-smallest-and-the-largest-folder)):
     - A `*.merge_or_discard_contributors.csv` file: spots initially detected which were then merged together to create a new spot, or discarded
     - A `*.proximity_rejected.csv` file: spots which were discarded due to proximity to another spot
     - A `*.with_trace_ids.csv` file: spots after proximity-based filtration and labeling attribution to nuclei, with their trace IDs
@@ -63,7 +63,19 @@ For example, for FOV `P0001` and `nuclei_spot_selection: inside_nuclei`, the `lo
 The part after `nuclei_labeled` names the nuclei selection: `nuclei_filtered` for `inside_nuclei`, `outside_nuclei` for `outside_nuclei`, and none for `all_labeled` (`P0001.regional_spots.proximity_assessed.post_merge.nuclei_labeled.proximity_accepted.with_trace_ids.csv`). 
 Each is read the same way, as are the files of v0.24 to 0.26.x, named the same with `rois` in place of `regional_spots`.
 
-An empty data file (e.g., the merge contributors file when no spots were merged) is fine; it simply produces no layer.
+#### The smallest and the largest folder
+__The smallest folder__ that gives a layer holds a single table of one of the three kinds, with at least one spot in it. 
+Each table gives its own layers, and a table that is missing gives none: a merge contributors table gives one layer (purple), a proximity rejects table one (blue), and a table with trace IDs up to three, one for each kind of spot it holds (pink, yellow and orange). 
+A table without a spot, whether an empty file or a header alone, as the merge contributors table is when no spots were merged, is fine; it simply produces no layer. 
+A folder of which no table gives a layer, an empty folder among them, opens nothing: napari reports that the plugin "returned no data".
+
+__The largest folder__ holds one table of each of the three kinds, which give at most five layers. 
+Beside them it may hold:
+* Any number of files that the plugin doesn't read: a file whose name doesn't end in `.csv`, in lower case (`.tsv` or `.CSV`, say), a CSV file whose name doesn't say it holds regional spots, such as `summary.csv`, and a subfolder, whose files the plugin doesn't look at.
+* At most one CSV file whose name says it holds regional spots but ends in none of the three suffixes, such as `P0001.regional_spots.proximity_assessed.csv`, which the plugin doesn't read either.
+
+A second table of one kind, whichever naming either table has, or a second CSV file of that last sort, makes the plugin refuse the whole folder: napari reports that the plugin "refused the file", and shows no layer from it. 
+`looptrace` writes nothing into a field of view's folder but at most one table of each kind.
 
 #### Where to find the files
 __`looptrace` Nextflow pipeline__: the experiment folder holds the ZARRs, shared by all analysis runs, and one `Analysis_<NNN>_<timestamp>` folder per analysis run. 
