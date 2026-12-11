@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+* Read the regional spots folders of `looptrace` 0.27.0, and still those of 0.26.x and earlier releases. From 0.27.0 a field of view's tables are named `P0001.regional_spots.<steps>.csv`, where 0.26.x wrote `P0001.rois.<steps>.csv`, and their columns are renamed: `index` is `spot_index`, `spotChannel` is `spot_channel`, `zc`, `yc` and `xc` are `z_center_px`, `y_center_px` and `x_center_px`, `zMin` to `xMax` are `z_min_px` to `x_max_px`, `mergeOutput` is `merge_output_index`, `tooCloseRois` is `too_close_spot_indices`, `neighbors` is `neighbor_indices`, `tracePartners` is `trace_partner_indices`, `traceId` is `trace_id` and `nucleusNumber` is `nucleus_id`. v0.10.0 read no file of a 0.27.0 folder, so napari showed no layer. A table of either naming is now read, and its columns are renamed to 0.27.0's names; a spot is read by its `spot_index`, or by its `index` in a table from an earlier release ([looptrace issue 586](https://github.com/gerlichlab/looptrace/issues/586)). The columns that list spot indices are read as text under both names: pandas ignores the type it is given for a column that a table lacks, so with only one naming's names, a field of view of the other in which no trace has more than two spots would again fail to load. `napari.yaml` lists the file names of all three namings, where it listed only those of releases before v0.24.
+* The example folder holds a field of view's tables as `looptrace` 0.27.0 names them and their columns. The tables it held, named as releases before v0.24 named them, are in its `legacy` subfolder. The tests read both folders, and check the values parsed from each kind of table under each naming.
+
+### Fixed
+* The user guide said to open a field of view's image store with napari's builtins, which cannot open a store that `looptrace` v0.25.0 or later wrote: they find its `nd2_metadata` group in place of the image. It now says to drag the store's image array, `P0001.zarr/0`, which they open as a single layer in pixels, as the plugin draws the spots. napari-ome-zarr, which opens the store, shows each channel as a layer of its own, in micrometers, so the spots don't line up with it. The guide also names the folders and settings of `looptrace` 0.27.0: the stores' folder `images_zarr3`, the napari folder `regional_spots_visualization`, and `nuclei_spot_selection`, whose selections each have a folder, `inside_nuclei/` or `outside_nuclei/`, where 0.26.x has `spot_in_nuc` and `NUCLEAR/` or `NON_NUCLEAR/`. An orange spot is one outside every nucleus, not one discarded, and every retained spot inside a nucleus is labeled with its trace ID.
+
 ## [v0.10.0] - 2026-11-04
 
 ### Added

@@ -7,7 +7,16 @@ contributions:
   readers:
   - command: looptrace-regionals-vis.read_looptrace_regional_points
     filename_patterns:
-    - '*_rois.merge_or_discard_contributors.csv'
-    - '*_rois.proximity_rejected.csv'
-    - '*_rois.with_trace_ids.csv'
+    # looptrace 0.27.0 and later: P0001.regional_spots.<steps>.csv
+    - '*.regional_spots.*merge_or_discard_contributors.csv'
+    - '*.regional_spots.*proximity_rejected.csv'
+    - '*.regional_spots.*with_trace_ids.csv'
+    # looptrace v0.24 to 0.26.x: P0001.rois.<steps>.csv
+    - '*.rois.*merge_or_discard_contributors.csv'
+    - '*.rois.*proximity_rejected.csv'
+    - '*.rois.*with_trace_ids.csv'
+    # looptrace before v0.24: P0001_rois.<steps>.csv
+    - '*_rois.*merge_or_discard_contributors.csv'
+    - '*_rois.*proximity_rejected.csv'
+    - '*_rois.*with_trace_ids.csv'
     accepts_directories: true

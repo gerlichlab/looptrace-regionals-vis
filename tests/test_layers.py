@@ -25,7 +25,11 @@ def test_shapes_are_as_expected():
     pass
 
 
-def test_colors_are_as_expected():
+@pytest.mark.parametrize(
+    "examples_folder",
+    [get_package_examples_folder(), get_package_examples_folder() / "legacy"],
+)
+def test_colors_are_as_expected(examples_folder):
     # Input data means every ROI type should be found.
     exp_color_by_name = {
         MergeContributorRoi.__name__: IBM_PURPLE,
@@ -35,7 +39,7 @@ def test_colors_are_as_expected():
         MergedRoi.__name__: IBM_YELLOW,
     }
 
-    params: list[LayerParams] = determine_parameters(get_package_examples_folder())
+    params: list[LayerParams] = determine_parameters(examples_folder)
     obs_color_by_name = {p["name"]: p[COLOR_PARAMS_KEY] for p in params}
 
     assert obs_color_by_name == exp_color_by_name

@@ -40,7 +40,10 @@ class FileTypeInferenceParameterization:
         return folder / self.make_filename(prefix=prefix)
 
 
-@pytest.mark.parametrize("filepath", find_package_files("examples"))
+@pytest.mark.parametrize(
+    "filepath",
+    [*find_package_files("examples"), *find_package_files("examples/legacy")],
+)
 def test_each_package_example_is_resolvable(filepath):
     assert InputFileContentType.from_filepath(filepath) is not None, (
         f"Could not infer processing status from filepath: {filepath}"
@@ -88,7 +91,40 @@ def test_from_filepath_requires_path(arg):
             ("_rois", ".with_trace_ids.csv", InputFileContentType.NucleiLabeled),
             ("_rois", ".csv", None),
             ("_rois", ".nuclei_labeled.proximity_accepted.csv", None),
-            # looptrace v0.24 on: "rois" a name part of its own, P0001.rois.<steps>.csv
+            # looptrace 0.27.0 on: "regional_spots" a name part of its own,
+            # P0001.regional_spots.<steps>.csv
+            (
+                ".regional_spots",
+                ".merge_or_discard_contributors.csv",
+                InputFileContentType.MergeContributors,
+            ),
+            (
+                ".regional_spots",
+                ".proximity_rejected.csv",
+                InputFileContentType.ProximityRejects,
+            ),
+            (
+                ".regional_spots",
+                ".with_trace_ids.csv",
+                InputFileContentType.NucleiLabeled,
+            ),
+            (
+                ".regional_spots.proximity_assessed",
+                ".merge_or_discard_contributors.csv",
+                InputFileContentType.MergeContributors,
+            ),
+            (
+                (
+                    ".regional_spots.proximity_assessed.post_merge.nuclei_labeled"
+                    ".nuclei_filtered.proximity_accepted"
+                ),
+                ".with_trace_ids.csv",
+                InputFileContentType.NucleiLabeled,
+            ),
+            (".regional_spots", ".proximity_accepted.csv", None),
+            (".regional_spots", ".CSV", None),
+            (".regional_spots", "", None),
+            # looptrace v0.24 to 0.26.x: "rois" a name part of its own, P0001.rois.<steps>.csv
             (
                 ".rois",
                 ".merge_or_discard_contributors.csv",
@@ -98,10 +134,13 @@ def test_from_filepath_requires_path(arg):
             (".rois", ".with_trace_ids.csv", InputFileContentType.NucleiLabeled),
             (".rois", ".proximity_accepted.csv", None),
             (".rois", ".CSV", None),
-            # Not "rois" itself, nor "rois" past the second part.
+            # Not "rois" or "regional_spots" itself, nor either past the second part.
             (".filler_rois", ".with_trace_ids.csv", None),
             (".roisx", ".with_trace_ids.csv", None),
             (".detected.rois", ".with_trace_ids.csv", None),
+            (".seq_images_zarr_regional_spots", ".with_trace_ids.csv", None),
+            (".regional_spotsx", ".with_trace_ids.csv", None),
+            (".detected.regional_spots", ".with_trace_ids.csv", None),
         ]
     ],
 )
@@ -113,3 +152,19 @@ def test_rois_suffix_is_required(
     arg = prep_arg(tmp_path, f"P0001{suffix}{extension}")
     observed = get_status(arg)
     assert observed == file_type_inference_params.expectation
+
+
+@pytest.mark.parametrize(
+    "filename",
+    [
+        # A field of view's tables in looptrace's analysis folders, not its napari
+        # folder: the field of view is no first part, so they are not read.
+        "regional_spots.FOV_1.proximity_assessed.merge_or_discard_contributors.csv",
+        "rois.FOV_1.proximity_assessed.merge_or_discard_contributors.csv",
+        # The merged tables, of every field of view
+        "prefix.seq_images_zarr_regional_spots.proximity_assessed.merge_or_discard_contributors.csv",
+        "prefix.seq_images_zarr_rois.proximity_assessed.merge_or_discard_contributors.csv",
+    ],
+)
+def test_a_table_outside_a_napari_folder_is_not_read(filename):
+    assert InputFileContentType.from_filename(filename) is None

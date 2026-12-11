@@ -42,17 +42,67 @@ Roi = (
 )
 
 # Constants
-Z_COLUMN = "zc"
-Y_COLUMN = "yc"
-X_COLUMN = "xc"
-BOX_CENTER_COLUMN_NAMES = [Z_COLUMN, Y_COLUMN, X_COLUMN]
-CHANNEL_COLUMN = "spotChannel"
 COLOR_PARAMS_KEY = "edge_color"
-ROI_ID_COLUMN = "index"
 SHAPE_PARAMS_KEY = "shape_type"
 TEXT_SIZE = 8
+
+# The columns read from a table of regional spots, named as looptrace 0.27.0 names them
+SPOT_INDEX_COLUMN = "spot_index"
 TIME_COLUMN = "timepoint"
-TOO_CLOSE_ROIS_COLUMN: str = "tooCloseRois"
+CHANNEL_COLUMN = "spot_channel"
+Z_COLUMN = "z_center_px"
+Y_COLUMN = "y_center_px"
+X_COLUMN = "x_center_px"
+BOX_CENTER_COLUMN_NAMES = [Z_COLUMN, Y_COLUMN, X_COLUMN]
+Z_MIN_COLUMN = "z_min_px"
+Z_MAX_COLUMN = "z_max_px"
+Y_MIN_COLUMN = "y_min_px"
+Y_MAX_COLUMN = "y_max_px"
+X_MIN_COLUMN = "x_min_px"
+X_MAX_COLUMN = "x_max_px"
+MERGE_OUTPUT_COLUMN = "merge_output_index"
+NEIGHBORS_COLUMN = "neighbor_indices"
+NUCLEUS_COLUMN = "nucleus_id"
+TOO_CLOSE_SPOTS_COLUMN = "too_close_spot_indices"
+TRACE_ID_COLUMN = "trace_id"
+TRACE_PARTNERS_COLUMN = "trace_partner_indices"
+# The columns that list spot indices, separated by spaces
+SPOT_INDICES_COLUMNS = (NEIGHBORS_COLUMN, TOO_CLOSE_SPOTS_COLUMN, TRACE_PARTNERS_COLUMN)
+# Each column's name in the tables of looptrace 0.26.x and earlier releases, and its
+# name from 0.27.0 on
+LEGACY_COLUMN_NAMES: dict[str, str] = {
+    "index": SPOT_INDEX_COLUMN,
+    "spotChannel": CHANNEL_COLUMN,
+    "zc": Z_COLUMN,
+    "yc": Y_COLUMN,
+    "xc": X_COLUMN,
+    "zMin": Z_MIN_COLUMN,
+    "zMax": Z_MAX_COLUMN,
+    "yMin": Y_MIN_COLUMN,
+    "yMax": Y_MAX_COLUMN,
+    "xMin": X_MIN_COLUMN,
+    "xMax": X_MAX_COLUMN,
+    "mergeOutput": MERGE_OUTPUT_COLUMN,
+    "neighbors": NEIGHBORS_COLUMN,
+    "nucleusNumber": NUCLEUS_COLUMN,
+    "tooCloseRois": TOO_CLOSE_SPOTS_COLUMN,
+    "traceId": TRACE_ID_COLUMN,
+    "tracePartners": TRACE_PARTNERS_COLUMN,
+}
+# The columns that list spot indices are read as text, under either naming. pandas
+# ignores a dtype for a column that a table lacks, so a dtype for one naming's columns
+# alone would leave the other naming's to be read as numbers.
+_SPOT_INDICES_DTYPES: dict[str, type] = dict.fromkeys(
+    [
+        *SPOT_INDICES_COLUMNS,
+        *(
+            old
+            for old, new in LEGACY_COLUMN_NAMES.items()
+            if new in SPOT_INDICES_COLUMNS
+        ),
+    ],
+    str,
+)
 
 
 class InputFileContentType(Enum):
@@ -66,8 +116,8 @@ class InputFileContentType(Enum):
     def from_filename(cls, fn: str) -> Optional["InputFileContentType"]:
         """Attempt to infer processing status from given filename."""
         chunks = fn.split(".")
-        if not _names_rois(fn):
-            logging.debug("The file name does not say it holds ROIs: %s", fn)
+        if not _names_spots(fn):
+            logging.debug("The file name does not say it holds regional spots: %s", fn)
             return None
         if chunks[-1] != "csv":
             logging.debug("No CSV extension on filename '%s'", fn)
@@ -155,18 +205,9 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:  # noqa: PLR0915
             # Each list holds only ROIs of the type it's keyed by.
             rois_by_type: dict[type[Roi], list[Roi]]
             if file_type == InputFileContentType.MergeContributors:
-                parse_result: list[Roi]
-                try:
-                    data = pd.read_csv(file_path)
-                except EmptyDataError:
-                    logging.warning("Empty data file: %s", file_path)
-                    parse_result = []
-                else:
-                    parse_result = [
-                        _parse_merge_contributor_record(row)
-                        for _, row in data.iterrows()
-                    ]
-                rois_by_type = {MergeContributorRoi: parse_result}
+                rois_by_type = {
+                    MergeContributorRoi: list(_parse_merge_contributors(file_path))
+                }
             elif file_type == InputFileContentType.NucleiLabeled:
                 rois_by_type = {}
                 for r in _parse_non_contributor_non_proximal_rois(file_path):
@@ -350,16 +391,19 @@ def _get_proximity_rejects_neighbors_text(
     return sep.join(map(str, neighbors)) + (f"{sep}+{extra}" if extra > 0 else "")
 
 
-def _names_rois(filename: str) -> bool:
-    """Whether a file name says the file holds ROIs.
+def _names_spots(filename: str) -> bool:
+    """Whether a file name says the file holds a field of view's regional spots.
 
-    looptrace before v0.24 names a field of view's tables ``P0001_rois.<steps>.csv``,
-    the FOV and ``_rois`` in the first part; from v0.24 on ``P0001.rois.<steps>.csv``,
-    with ``rois`` a part of its own.
+    looptrace 0.27.0 and later name the tables of a field of view's napari folder
+    ``P0001.regional_spots.<steps>.csv``, with ``regional_spots`` a part of its own;
+    v0.24 to 0.26.x ``P0001.rois.<steps>.csv``; and releases before v0.24
+    ``P0001_rois.<steps>.csv``, the FOV and ``_rois`` in the first part.
     """
     parts = filename.split(".")
-    # "rois" the second part, and not the last: P0001.rois alone is no table.
-    return parts[0].endswith("_rois") or parts[1:-1][:1] == ["rois"]
+    # The second part, and not the last: P0001.regional_spots alone is no table.
+    return parts[0].endswith("_rois") or (
+        len(parts) > 2 and parts[1] in {"regional_spots", "rois"}  # noqa: PLR2004
+    )
 
 
 def _is_plausible_input_file(path: Path) -> bool:
@@ -376,7 +420,42 @@ def _is_plausible_input_file(path: Path) -> bool:
         The result of the compound test.
 
     """
-    return path.is_file() and path.suffix == ".csv" and _names_rois(path.name)
+    return path.is_file() and path.suffix == ".csv" and _names_spots(path.name)
+
+
+def _read_spots_table(path: Path) -> pd.DataFrame:
+    """Read a table of regional spots, its columns named as looptrace 0.27.0 names them.
+
+    A table that looptrace 0.26.x or an earlier release wrote has its columns renamed.
+    The columns that list spot indices, separated by spaces, are read as text. Read as
+    numbers, a column of single indices and blanks, as when no trace has more than two
+    spots, would be floats; and without a column of text, pandas would give each row's
+    values as floats, the indices and timepoint too.
+
+    Parameters
+    ----------
+    path : Path
+        Path to the table to read.
+
+    Returns
+    -------
+    pd.DataFrame
+        The table, its columns named as looptrace 0.27.0 names them.
+
+    Raises
+    ------
+    pandas.errors.EmptyDataError
+        If the file is empty.
+
+    """
+    data = pd.read_csv(path, dtype=_SPOT_INDICES_DTYPES)
+    return data.rename(
+        columns={
+            old: new
+            for old, new in LEGACY_COLUMN_NAMES.items()
+            if new not in data.columns
+        }
+    )
 
 
 def _parse_non_contributor_non_proximal_rois(
@@ -384,9 +463,7 @@ def _parse_non_contributor_non_proximal_rois(
 ) -> list[NonNuclearRoi | SingletonRoi | MergedRoi]:
     rois: list[NonNuclearRoi | SingletonRoi | MergedRoi] = []
     try:
-        # Each lists ROI IDs, separated by spaces. Read as numbers, a column of single
-        # IDs and blanks, as when no trace has more than two ROIs, would be floats.
-        data = pd.read_csv(path, dtype={"neighbors": str, "tracePartners": str})
+        data = _read_spots_table(path)
     except EmptyDataError:
         logging.warning("Empty data file: %s", path)
         return []
@@ -451,11 +528,7 @@ def _parse_proximity_rejects(
 
     """
     try:
-        # tooCloseRois lists ROI IDs, so it's read as text: with no column of text,
-        # pandas would give each row's values as floats, the IDs and timepoint too.
-        spot_data = pd.read_csv(
-            path, index_col=None, dtype={TOO_CLOSE_ROIS_COLUMN: str}
-        )
+        spot_data = _read_spots_table(path)
     except EmptyDataError:
         logging.warning("Empty data file: %s", path)
         return []
@@ -467,8 +540,8 @@ def _parse_proximity_rejects_table(
 ) -> list[tuple[RoiId, set[RoiId], Timepoint, Channel, BoundingBox3D]]:
     return [
         (
-            record[ROI_ID_COLUMN],
-            _parse_neighbors(record[TOO_CLOSE_ROIS_COLUMN]),
+            record[SPOT_INDEX_COLUMN],
+            _parse_neighbors(record[TOO_CLOSE_SPOTS_COLUMN]),
             *_parse_time_channel_box_trio(record),
         )
         for _, record in rois.iterrows()
@@ -491,10 +564,19 @@ def _record(row: "pd.Series[Any]") -> Record:
     return cast("Record", row.to_dict())
 
 
+def _parse_merge_contributors(path: Path) -> list[MergeContributorRoi]:
+    try:
+        data = _read_spots_table(path)
+    except EmptyDataError:
+        logging.warning("Empty data file: %s", path)
+        return []
+    return [_parse_merge_contributor_record(row) for _, row in data.iterrows()]
+
+
 def _parse_merge_contributor_record(row: "pd.Series[Any]") -> MergeContributorRoi:
     record: Record = _record(row)
-    index: RoiId = record[ROI_ID_COLUMN]
-    merge_column_name = "mergeOutput"
+    index: RoiId = record[SPOT_INDEX_COLUMN]
+    merge_column_name = MERGE_OUTPUT_COLUMN
     raw_merge_index = record[merge_column_name]
     merge_index: RoiId
     if isinstance(raw_merge_index, RoiId):
@@ -529,16 +611,16 @@ def _parse_nucleus_labeled_record(
 ]:
     record: Record = _record(row)
 
-    roiId: RoiId = record[ROI_ID_COLUMN]
-    traceId: TraceIdFrom0 = TraceIdFrom0(record["traceId"])
-    trace_partners: set[RoiId] = _parse_roi_ids_field(record, key="tracePartners")
+    roiId: RoiId = record[SPOT_INDEX_COLUMN]
+    traceId: TraceIdFrom0 = TraceIdFrom0(record[TRACE_ID_COLUMN])
+    trace_partners: set[RoiId] = _parse_roi_ids_field(record, key=TRACE_PARTNERS_COLUMN)
 
-    raw_nuc_num: int = record["nucleusNumber"]
+    raw_nuc_num: int = record[NUCLEUS_COLUMN]
     maybe_nuc_num: Optional[NucleusNumber] = (
         None if raw_nuc_num == 0 else NucleusNumber(raw_nuc_num)
     )
 
-    merge_column_name = "neighbors"
+    merge_column_name = NEIGHBORS_COLUMN
     id_and_contribs: Optional[IdAndContributors]
     raw_merge_indices = record[merge_column_name]
     if (
@@ -548,7 +630,7 @@ def _parse_nucleus_labeled_record(
     ):
         id_and_contribs = None
     else:
-        roi_id: RoiId = record[ROI_ID_COLUMN]
+        roi_id: RoiId = record[SPOT_INDEX_COLUMN]
         contribs = _parse_roi_ids_field(record, key=merge_column_name)
         id_and_contribs = (roi_id, contribs)
 
@@ -594,13 +676,13 @@ def _parse_time_channel_box_trio(
     time = record[TIME_COLUMN]
     channel = record[CHANNEL_COLUMN]
     box = BoundingBox3D(
-        center=Point3D(z=record["zc"], y=record["yc"], x=record["xc"]),
-        zMin=record["zMin"],
-        zMax=record["zMax"],
-        yMin=record["yMin"],
-        yMax=record["yMax"],
-        xMin=record["xMin"],
-        xMax=record["xMax"],
+        center=Point3D(z=record[Z_COLUMN], y=record[Y_COLUMN], x=record[X_COLUMN]),
+        zMin=record[Z_MIN_COLUMN],
+        zMax=record[Z_MAX_COLUMN],
+        yMin=record[Y_MIN_COLUMN],
+        yMax=record[Y_MAX_COLUMN],
+        xMin=record[X_MIN_COLUMN],
+        xMax=record[X_MAX_COLUMN],
     )
     return time, channel, box
 
