@@ -29,6 +29,9 @@ looptrace-regionals-vis = "looptrace_regionals_vis:napari.yaml"
 
 [tool.poetry.dependencies]
 python = ">=3.12,<3.15"
+# Reads a field of view's image store lazily, a plane at a time as napari shows it.
+# The bound gertils requires.
+dask = ">=2023.6.1"
 gertils = { git = "https://github.com/gerlichlab/gertils.git", tag = "v0.9.0" }
 numpy = "*"
 pandas = "*"

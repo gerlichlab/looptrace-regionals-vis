@@ -4442,4 +4442,4 @@ remote = ["fsspec (>=2023.10.0)", "obstore (>=0.5.1)"]
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.12,<3.15"
-content-hash = "e672deba39cd7d5398b97f9a9bdd1999c97b1e78ca9a8841ca2b8b57861459ee"
+content-hash = "d62f8dc188d31de0f38b7763654b7cff0e6c27340be514dc0a28eef8b6e71078"

@@ -5,7 +5,7 @@ from abc import abstractmethod
 from collections.abc import Iterable
 from functools import cached_property
 from math import floor
-from typing import Protocol
+from typing import Optional, Protocol
 
 from .point import Point3D
 from .types import FloatLike
@@ -187,10 +187,27 @@ class BoundingBox3D(RectangularPrismLike):
         return round(self.center.z)
 
     def iter_z_slices_nonnegative(
-        self,
+        self, depth: Optional[int] = None
     ) -> Iterable[tuple[Point3D, Point3D, Point3D, Point3D, bool]]:
-        """Stack (1 slice per z) corner points with flag indicating if the slice corresponds to center in z."""
-        for z in range(max(0, floor(self.zMin)), max(0, floor(self.zMax) + 1)):
+        """Stack (1 slice per z) corner points with flag indicating if the slice corresponds to center in z.
+
+        Parameters
+        ----------
+        depth : int, optional, default: None
+            The number of z-slices of the image the box is in: no slice is given at or
+            beyond it. Without it, the box's slices go up to its top.
+
+        Yields
+        ------
+        tuple[Point3D, Point3D, Point3D, Point3D, bool]
+            For each z-slice from 0 or the box's bottom up, the corners of the box's
+            slice and whether the slice is the one nearest the box's center.
+
+        """
+        top = (
+            floor(self.zMax) + 1 if depth is None else min(depth, floor(self.zMax) + 1)
+        )
+        for z in range(max(0, floor(self.zMin)), max(0, top)):
             q1 = Point3D(z=float(z), y=self.yMin, x=self.xMax)
             q2 = Point3D(z=float(z), y=self.yMin, x=self.xMin)
             q3 = Point3D(z=float(z), y=self.yMax, x=self.xMin)

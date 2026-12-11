@@ -123,7 +123,9 @@ def write_store(
     rng = np.random.default_rng(0)
     pixels = rng.integers(*BACKGROUND, size=tuple(shape), dtype=np.uint16)
     for spot in spots:
-        pixels[spot.center_voxel()] = MARKER + spot.index
+        voxel = spot.center_voxel()
+        if all(0 <= v < n for v, n in zip(voxel, shape, strict=True)):
+            pixels[voxel] = MARKER + spot.index
     array[:] = pixels
     root.create_group("nd2_metadata").attrs["files"] = [{} for _ in range(n_t)]
     root.attrs["looptrace_conversion_complete"] = True

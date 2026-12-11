@@ -1,5 +1,6 @@
 """Tools for creating the reader of regional points data"""
 
+import importlib
 import logging
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -12,7 +13,17 @@ from gertils.types import NucleusNumber, TraceIdFrom0
 from pandas.errors import EmptyDataError
 
 from .bounding_box import BoundingBox3D
-from .image_store import record_paths
+from .image_store import (
+    IMAGE_AXES,
+    RGB,
+    ImageStoreError,
+    ImageStoreRecordError,
+    StoreImage,
+    find_store,
+    open_store,
+    read_record,
+    record_paths,
+)
 from .point import FloatLike, Point3D
 from .roi import (
     MergeContributorRoi,
@@ -28,7 +39,8 @@ from .settings import (
 from .types import Channel, LayerParams, PathLike, PathOrPaths, RoiId, Timepoint
 
 # Aliases
-FullDataLayer = tuple[list[list[list[int | FloatLike]]], LayerParams, Literal["shapes"]]
+# A layer's data, its parameters and its type: the shapes' vertices, or the image.
+FullDataLayer = tuple[Any, LayerParams, Literal["image", "shapes"]]
 # get_reader gives a reader only for a single folder, the one the reader is called with.
 Reader = Callable[[PathLike], list[FullDataLayer]]
 # A row of a table, from column name to value. pandas types each value by its column.
@@ -185,120 +197,290 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
 
     # Create the parser.
     def build_layers(folder: PathLike) -> list[FullDataLayer]:
-        # Map (uniquely!) each data kind/status to a file to parse.
-        file_by_kind: dict[InputFileContentType, Path] = {}
-        for fp in filter(_is_plausible_input_file, Path(folder).iterdir()):
-            kind = InputFileContentType.from_filepath(fp)
-            if kind is None:
-                continue
-            if kind in file_by_kind:
-                # should already be guarded by the decision to parse or not, so it's exceptional.
-                raise KeyError(
-                    f"Data kind {kind} already found in {folder}: {file_by_kind[kind]}"
-                )  # pragma: no cover
-            file_by_kind[kind] = fp
-
-        layers: list[FullDataLayer] = []
-
-        # Each file type may have a particular parse strategy.
-        for file_type, file_path in file_by_kind.items():
-            logging.debug(
-                "Processing data for file type %s: %s", file_type.name, file_path
-            )
-            # Each list holds only ROIs of the type it's keyed by.
-            rois_by_type: dict[type[Roi], list[Roi]]
-            if file_type == InputFileContentType.MergeContributors:
-                rois_by_type = {
-                    MergeContributorRoi: list(_parse_merge_contributors(file_path))
-                }
-            elif file_type == InputFileContentType.NucleiLabeled:
-                rois_by_type = {}
-                for r in _parse_non_contributor_non_proximal_rois(file_path):
-                    rois_by_type.setdefault(type(r), []).append(r)
-            elif file_type == InputFileContentType.ProximityRejects:
-                rois_by_type = {
-                    ProximityRejectedRoi: [
-                        ProximityRejectedRoi(
-                            id=i,
-                            timepoint=t,
-                            channel=c,
-                            bounding_box=b,
-                            neighbors=ns,
-                        )
-                        for i, ns, t, c, b in _parse_proximity_rejects(file_path)
-                    ]
-                }
-            else:
-                raise RuntimeError(
-                    f"Unexpected file type (can't determine ROI type)! {file_type}"
+        folder = Path(folder)
+        rois_by_type = _read_rois(folder)
+        image, why_not = _find_image(folder, rois_by_type)
+        if image is None:
+            # The spots alone, in pixels, with a channel axis, as before there was a
+            # record of the image store.
+            if why_not is not None and rois_by_type:
+                logging.warning(
+                    "Regional spots in pixels, without the image: %s", why_not
                 )
-
-            # For some file types, this loop is trivial (single-element rois_by_type).
-            for roi_type, rois in rois_by_type.items():
-                try:
-                    layer_color: str = rois[0].color
-                except IndexError:
-                    logging.warning(f"No ROIs of type {roi_type}")  # noqa: G004
+            return [_shapes_layer(t, rois, image=None) for t, rois in rois_by_type]
+        # The image, a layer per channel, and the spots in its frame: a layer per kind,
+        # and per channel too if the spots are in more than one.
+        spot_channels = sorted({r.channel for _, rois in rois_by_type for r in rois})
+        layers = _image_layers(image, spot_channels=spot_channels)
+        for roi_type, rois in rois_by_type:
+            for channel in spot_channels:
+                in_channel = [r for r in rois if r.channel == channel]
+                if not in_channel:
                     continue
-
-                # 1. build up the points for a layer. A ROI's z-slices are listed
-                # once, and its shapes and its label are taken from the one list, so
-                # a layer's shapes and features can't differ in number.
-                slices_by_roi = [
-                    list(r.bounding_box.iter_z_slices_nonnegative()) for r in rois
-                ]
-                corners: list[list[list[int | FloatLike]]] = []
-                shapes: list[str] = []
-                for r, slices in zip(rois, slices_by_roi, strict=True):
-                    for q1, q2, q3, q4, is_center_slice in slices:
-                        corners.append(
-                            [
-                                [r.timepoint, r.channel, *_point_to_list(pt)]
-                                for pt in [q1, q2, q3, q4]
-                            ]
-                        )
-                        shapes.append("rectangle" if is_center_slice else "ellipse")
-                logging.debug(
-                    "Point count for ROI type %s: %d", roi_type.__name__, len(corners)
+                layer = _shapes_layer(
+                    roi_type,
+                    in_channel,
+                    image=image,
+                    channel=channel if len(spot_channels) > 1 else None,
                 )
-
-                # 2. Build up collection of layer parameters.
-                params: dict[str, object] = {
-                    # We need these parameters regardless of the ROI type
-                    "name": LAYER_NAMES[roi_type],
-                    "shape_type": shapes,
-                    "face_color": "transparent",
-                    COLOR_PARAMS_KEY: layer_color,
-                }
-
-                # 3. Label each ROI as its kind is labeled, if any ROI has a label.
-                labels = _labels(rois)
-                if any(labels):
-                    params.update(
-                        {
-                            "features": {
-                                "label": [
-                                    label
-                                    for slices, label in zip(
-                                        slices_by_roi, labels, strict=True
-                                    )
-                                    for _ in slices
-                                ]
-                            },
-                            "text": {
-                                "string": "{label}",
-                                "size": TEXT_SIZE,
-                                "color": layer_color,
-                            },
-                        }
-                    )
-
-                # 4. Add the layer to the growing collection.
-                layers.append((corners, params, "shapes"))
-
+                if layer[0]:
+                    layers.append(layer)
         return layers
 
     return build_layers
+
+
+def _read_rois(folder: Path) -> list[tuple[type[Roi], list[Roi]]]:
+    """Read the spots of a folder's tables, kind by kind.
+
+    Parameters
+    ----------
+    folder : Path
+        The folder of a field of view's tables.
+
+    Returns
+    -------
+    list of tuple[type[Roi], list[Roi]]
+        Each kind of spot the tables hold, with its spots, in the order of the
+        tables and, within the table with trace IDs, of the kinds' first spots.
+
+    """
+    # Map (uniquely!) each data kind/status to a file to parse.
+    file_by_kind: dict[InputFileContentType, Path] = {}
+    for fp in filter(_is_plausible_input_file, folder.iterdir()):
+        kind = InputFileContentType.from_filepath(fp)
+        if kind is None:
+            continue
+        if kind in file_by_kind:
+            # should already be guarded by the decision to parse or not, so it's exceptional.
+            raise KeyError(
+                f"Data kind {kind} already found in {folder}: {file_by_kind[kind]}"
+            )  # pragma: no cover
+        file_by_kind[kind] = fp
+
+    result: list[tuple[type[Roi], list[Roi]]] = []
+    # Each file type may have a particular parse strategy.
+    for file_type, file_path in file_by_kind.items():
+        logging.debug("Processing data for file type %s: %s", file_type.name, file_path)
+        # Each list holds only ROIs of the type it's keyed by.
+        rois_by_type: dict[type[Roi], list[Roi]]
+        if file_type == InputFileContentType.MergeContributors:
+            rois_by_type = {
+                MergeContributorRoi: list(_parse_merge_contributors(file_path))
+            }
+        elif file_type == InputFileContentType.NucleiLabeled:
+            rois_by_type = {}
+            for r in _parse_non_contributor_non_proximal_rois(file_path):
+                rois_by_type.setdefault(type(r), []).append(r)
+        elif file_type == InputFileContentType.ProximityRejects:
+            rois_by_type = {
+                ProximityRejectedRoi: [
+                    ProximityRejectedRoi(
+                        id=i,
+                        timepoint=t,
+                        channel=c,
+                        bounding_box=b,
+                        neighbors=ns,
+                    )
+                    for i, ns, t, c, b in _parse_proximity_rejects(file_path)
+                ]
+            }
+        else:
+            raise RuntimeError(
+                f"Unexpected file type (can't determine ROI type)! {file_type}"
+            )
+        for roi_type, rois in rois_by_type.items():
+            if not rois:
+                logging.warning(f"No ROIs of type {roi_type}")  # noqa: G004
+                continue
+            result.append((roi_type, rois))
+    return result
+
+
+def _find_image(
+    folder: Path, rois_by_type: list[tuple[type[Roi], list[Roi]]]
+) -> tuple[Optional[StoreImage], Optional[str]]:
+    """Find and open the image store a folder's record names.
+
+    Parameters
+    ----------
+    folder : Path
+        The folder of a field of view's tables.
+    rois_by_type : list of tuple[type[Roi], list[Roi]]
+        The folder's spots, kind by kind.
+
+    Returns
+    -------
+    tuple[StoreImage or None, str or None]
+        The store's image, or None, with why: the folder names no store, its record
+        can't be read, the store isn't found, can't be shown, or the spots lie beyond
+        its image.
+
+    """
+    records = record_paths(folder)
+    if not records:
+        return None, f"{folder} names no image store"
+    try:
+        record = read_record(records[0])
+    except ImageStoreRecordError as error:
+        return None, str(error)
+    search = find_store(folder, record)
+    if search.store is None:
+        places = "; ".join(f"{place}: {what}" for place, what in search.tried)
+        return None, f"the image store {record.path.name} is found nowhere ({places})"
+    try:
+        image = open_store(search.store)
+    except (ImageStoreError, OSError, KeyError, TypeError) as error:
+        return None, f"the image store {search.store} can't be shown: {error}"
+    n_t, n_c = image.shape[0], image.shape[1]
+    beyond = sorted(
+        {
+            (r.timepoint, r.channel)
+            for _, rois in rois_by_type
+            for r in rois
+            if not (0 <= r.timepoint < n_t and 0 <= r.channel < n_c)
+        }
+    )
+    if beyond:
+        return None, (
+            f"the image store {search.store} has {n_t} timepoints and {n_c} channels,"
+            f" but spots lie at (timepoint, channel) {beyond}"
+        )
+    return image, None
+
+
+def _image_layers(
+    image: StoreImage, *, spot_channels: Sequence[int]
+) -> list[FullDataLayer]:
+    """Give a layer of the image per channel, as napari-ome-zarr does.
+
+    Parameters
+    ----------
+    image : StoreImage
+        The field of view's image.
+    spot_channels : Sequence[int]
+        The channels the spots are in. Only these layers are shown, or every one if
+        there is no spot.
+
+    Returns
+    -------
+    list of FullDataLayer
+        A layer per channel: (t, z, y, x), scaled by the store, in the channel's
+        color by the store, or gray, added to the others.
+
+    """
+    layers: list[FullDataLayer] = []
+    for channel, (name, color) in enumerate(
+        zip(image.channel_names, image.channel_colors, strict=True)
+    ):
+        params: LayerParams = {
+            "name": f"image (channel {channel}{f', {name}' if name else ''})",
+            "scale": image.scale,
+            "units": image.units,
+            "axis_labels": IMAGE_AXES,
+            "blending": "additive",
+            "colormap": _colormap(color),
+            "visible": not spot_channels or channel in spot_channels,
+            "multiscale": False,
+            "metadata": {"channel": channel},
+        }
+        pixels = cast("object", image.pixels[:, channel])
+        layers.append((pixels, params, "image"))
+    return layers
+
+
+def _colormap(color: Optional[RGB]) -> object:
+    """A channel's colormap, from black to its color, or gray if it has none.
+
+    napari takes a color of its own only as its Colormap, which the plugin imports only
+    in napari, which is where the layers are shown.
+    """
+    if color is None:
+        return "gray"
+    try:
+        colormaps = importlib.import_module("napari.utils.colormaps")
+    except ImportError:
+        return "gray"
+    hex_color = "".join(f"{round(c * 255):02x}" for c in color)
+    return colormaps.Colormap([[0, 0, 0, 1], [*color, 1]], name=f"#{hex_color}")
+
+
+def _shapes_layer(
+    roi_type: type[Roi],
+    rois: Sequence[Roi],
+    *,
+    image: Optional[StoreImage],
+    channel: Optional[int] = None,
+) -> FullDataLayer:
+    """Give the layer of a kind of spot: a shape per spot and z-slice.
+
+    Parameters
+    ----------
+    roi_type : type[Roi]
+        The kind of spot.
+    rois : Sequence[Roi]
+        The spots, all of the kind.
+    image : StoreImage, optional
+        The image the spots are drawn on, in its frame, (t, z, y, x), with no z-slice
+        beyond it; without one, the spots are drawn in pixels, (t, c, z, y, x).
+    channel : int, optional, default: None
+        The channel the spots are in, to name the layer by, when the spots of a folder
+        are in more than one.
+
+    Returns
+    -------
+    FullDataLayer
+        The shapes' vertices, the layer's parameters, and its type.
+
+    """
+    depth = None if image is None else image.shape[2]
+    # A ROI's z-slices are listed once, and its shapes and its label are taken from
+    # the one list, so a layer's shapes and features can't differ in number.
+    slices_by_roi = [
+        list(r.bounding_box.iter_z_slices_nonnegative(depth=depth)) for r in rois
+    ]
+    corners: list[list[list[int | FloatLike]]] = []
+    shapes: list[str] = []
+    for r, slices in zip(rois, slices_by_roi, strict=True):
+        leading = [r.timepoint] if image is not None else [r.timepoint, r.channel]
+        for q1, q2, q3, q4, is_center_slice in slices:
+            corners.append([[*leading, *_point_to_list(pt)] for pt in [q1, q2, q3, q4]])
+            shapes.append("rectangle" if is_center_slice else "ellipse")
+    logging.debug("Point count for ROI type %s: %d", roi_type.__name__, len(corners))
+
+    layer_color: str = rois[0].color
+    name = LAYER_NAMES[roi_type]
+    params: LayerParams = {
+        "name": name if channel is None else f"{name} (channel {channel})",
+        "shape_type": shapes,
+        "face_color": "transparent",
+        COLOR_PARAMS_KEY: layer_color,
+    }
+    if image is not None:
+        params.update(
+            {"scale": image.scale, "units": image.units, "axis_labels": IMAGE_AXES}
+        )
+
+    # Label each ROI as its kind is labeled, if any ROI has a label.
+    labels = _labels(rois)
+    if any(labels):
+        params.update(
+            {
+                "features": {
+                    "label": [
+                        label
+                        for slices, label in zip(slices_by_roi, labels, strict=True)
+                        for _ in slices
+                    ]
+                },
+                "text": {
+                    "string": "{label}",
+                    "size": TEXT_SIZE,
+                    "color": layer_color,
+                },
+            }
+        )
+    return corners, params, "shapes"
 
 
 def _why_refused(folder: Path) -> Optional[str]:

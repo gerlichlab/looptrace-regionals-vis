@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any, Optional, cast
 
+import dask.array as da
 import zarr
 
 # The record's file name ends in this; its first part is the folder's name, P0001.
@@ -36,8 +37,21 @@ SHAPE_KEY = "image_shape"
 _LAYOUT_PART_COUNT = 3
 
 
+# The axes of looptrace's image stores, and those the spots are drawn in, which lack c
+STORE_AXES = ("t", "c", "z", "y", "x")
+IMAGE_AXES = ("t", "z", "y", "x")
+# An axis without a unit is in pixels, as napari-ome-zarr takes it.
+DEFAULT_UNIT = "pixel"
+
+RGB = tuple[float, float, float]
+
+
 class ImageStoreRecordError(ValueError):
     """A record of the image store that can't be read"""
+
+
+class ImageStoreError(ValueError):
+    """A store whose image can't be shown with the spots"""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -311,3 +325,189 @@ def ome_multiscale(attributes: Mapping[str, Any]) -> Optional[Mapping[str, Any]]
         if isinstance(first, Mapping):
             return cast("Mapping[str, Any]", first)
     return None
+
+
+@dataclass(frozen=True, kw_only=True)
+class StoreImage:
+    """A field of view's image, as its store gives it, and the frame it's shown in.
+
+    The frame is the one napari-ome-zarr gives a store's image: a layer per channel,
+    (t, z, y, x), scaled and with units by the store's OME metadata. The spots, drawn
+    in it too, line up with the image, and with the store opened by napari-ome-zarr.
+
+    Parameters
+    ----------
+    path : Path
+        The store.
+    pixels : dask.array.Array
+        The (t, c, z, y, x) image, read only as napari shows it.
+    scale : tuple of float
+        A voxel's size in t, z, y and x, by the store's OME metadata, 1 where it
+        gives none.
+    units : tuple of str
+        The units of t, z, y and x, by the store's OME metadata, pixels where it
+        gives none.
+    channel_names : tuple of str or None
+        Each channel's name, by the ND2 metadata looptrace keeps in the store, None
+        where it gives none.
+    channel_colors : tuple of RGB or None
+        Each channel's color, by the store's OME metadata, None where it gives none.
+
+    """
+
+    path: Path
+    pixels: da.Array
+    scale: tuple[float, float, float, float]
+    units: tuple[str, str, str, str]
+    channel_names: tuple[Optional[str], ...]
+    channel_colors: tuple[Optional[RGB], ...]
+
+    @property
+    def shape(self) -> tuple[int, ...]:
+        """The shape of the (t, c, z, y, x) image."""
+        return tuple(int(n) for n in self.pixels.shape)
+
+
+def open_store(store: Path) -> StoreImage:
+    """Open a field of view's image store, to show its image with the spots.
+
+    Parameters
+    ----------
+    store : Path
+        The store, a zarr group.
+
+    Returns
+    -------
+    StoreImage
+        The store's image, read lazily, in the frame napari-ome-zarr gives it.
+
+    Raises
+    ------
+    ImageStoreError
+        If the store's image isn't (t, c, z, y, x), by its OME axes, its array's
+        dimension names or, without either, its number of dimensions.
+
+    """
+    # The stores zarr accepts include fsspec's, and fsspec ships no type information,
+    # so pyright can't know the whole signature.
+    group = zarr.open_group(str(store), mode="r")  # pyright: ignore[reportUnknownMemberType]
+    attributes = dict(group.attrs)
+    array = image_array(group)
+    multiscale = ome_multiscale(attributes) or {}
+    axes = _axes(multiscale, array)
+    if axes != STORE_AXES:
+        raise ImageStoreError(
+            f"The image of {store} has axes {list(axes)}, not {list(STORE_AXES)}"
+        )
+    scale = _scale(multiscale)
+    units = _units(multiscale)
+    n_channels = array.shape[STORE_AXES.index("c")]
+    return StoreImage(
+        path=store,
+        pixels=da.from_zarr(array),  # pyright: ignore[reportUnknownMemberType]
+        scale=(scale[0], scale[2], scale[3], scale[4]),
+        units=(units[0], units[2], units[3], units[4]),
+        channel_names=_channel_names(attributes, n_channels),
+        channel_colors=_channel_colors(attributes, n_channels),
+    )
+
+
+def _axes(multiscale: Mapping[str, Any], array: "zarr.Array[Any]") -> tuple[str, ...]:
+    """The image's axes: by the OME metadata, or the array's dimension names."""
+    raw_axes = multiscale.get("axes")
+    if isinstance(raw_axes, list):
+        return tuple(
+            str(cast("Mapping[str, Any]", axis).get("name"))
+            if isinstance(axis, Mapping)
+            else str(axis)
+            for axis in cast("list[object]", raw_axes)
+        )
+    names = cast("object", getattr(array.metadata, "dimension_names", None))
+    if isinstance(names, tuple) and all(
+        isinstance(n, str) for n in cast("tuple[object, ...]", names)
+    ):
+        return cast("tuple[str, ...]", names)
+    return STORE_AXES if array.ndim == len(STORE_AXES) else ("?",) * array.ndim
+
+
+def _scale(multiscale: Mapping[str, Any]) -> list[float]:
+    """A voxel's size on each axis, by the first dataset's scale, 1 if it gives none."""
+    datasets = cast("Sequence[Mapping[str, Any]]", multiscale.get("datasets") or [])
+    transforms: Sequence[Mapping[str, Any]] = []
+    if datasets:
+        transforms = cast(
+            "Sequence[Mapping[str, Any]]",
+            datasets[0].get("coordinateTransformations") or [],
+        )
+    for transform in transforms:
+        values = cast("object", transform.get("scale"))
+        if transform.get("type") == "scale" and isinstance(values, list):
+            return [float(v) for v in cast("list[float]", values)]
+    return [1.0] * len(STORE_AXES)
+
+
+def _units(multiscale: Mapping[str, Any]) -> list[str]:
+    """Each axis' unit, by the OME axes, pixels where they give none."""
+    raw_axes = multiscale.get("axes")
+    units = [DEFAULT_UNIT] * len(STORE_AXES)
+    if isinstance(raw_axes, list):
+        for i, axis in enumerate(cast("list[object]", raw_axes)[: len(STORE_AXES)]):
+            if isinstance(axis, Mapping):
+                unit = cast("Mapping[str, Any]", axis).get("unit")
+                if isinstance(unit, str) and unit:
+                    units[i] = unit
+    return units
+
+
+def _channel_names(
+    attributes: Mapping[str, Any], n_channels: int
+) -> tuple[Optional[str], ...]:
+    """Each channel's name, from the ND2 metadata looptrace keeps under ``metadata``."""
+    metadata = attributes.get("metadata")
+    names: list[Optional[str]] = [None] * n_channels
+    if isinstance(metadata, Mapping):
+        for i in range(n_channels):
+            channel = cast("Mapping[str, Any]", metadata).get(f"channel_{i}")
+            if isinstance(channel, Mapping):
+                name = cast("Mapping[str, Any]", channel).get("name")
+                if isinstance(name, str) and name:
+                    names[i] = name
+    return tuple(names)
+
+
+def _channel_colors(
+    attributes: Mapping[str, Any], n_channels: int
+) -> tuple[Optional[RGB], ...]:
+    """Each channel's color, from OME's ``omero`` block, as napari-ome-zarr reads it.
+
+    A color is six hexadecimal digits, RRGGBB; the block's greyscale model leaves
+    every channel without one. looptrace writes no ``omero`` block.
+    """
+    ome = attributes.get("ome")
+    holder = cast("Mapping[str, Any]", ome) if isinstance(ome, Mapping) else attributes
+    omero = holder.get("omero")
+    colors: list[Optional[RGB]] = [None] * n_channels
+    if not isinstance(omero, Mapping):
+        return tuple(colors)
+    omero = cast("Mapping[str, Any]", omero)
+    rdefs = omero.get("rdefs")
+    if (
+        isinstance(rdefs, Mapping)
+        and cast("Mapping[str, Any]", rdefs).get("model") == "greyscale"
+    ):
+        return tuple(colors)
+    channels = omero.get("channels")
+    if isinstance(channels, list):
+        for i, channel in enumerate(cast("list[object]", channels)[:n_channels]):
+            if not isinstance(channel, Mapping):
+                continue
+            color = cast("Mapping[str, Any]", channel).get("color")
+            if isinstance(color, str) and len(color) == 6:  # noqa: PLR2004
+                try:
+                    colors[i] = cast(
+                        "RGB",
+                        tuple(int(color[j : j + 2], 16) / 255 for j in (0, 2, 4)),
+                    )
+                except ValueError:
+                    continue
+    return tuple(colors)

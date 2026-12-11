@@ -227,3 +227,11 @@ def test_z_slice_iteration_is_empty_if_and_only_if_both_z_endpoints_are_negative
             next(box.iter_z_slices_nonnegative())
         except StopIteration:
             pytest.fail(f"Empty z-slice iteration from this bounding box: {box}")
+
+
+@hyp.given(box=gen_bbox_legit(min_z=-50, max_z=50), depth=st.integers(0, 60))
+def test_no_z_slice_is_given_at_or_beyond_the_depth(box, depth):
+    """With the image's depth, the slices are those without it, below the depth."""
+    every = [q1.z for q1, *_ in box.iter_z_slices_nonnegative()]
+    bounded = [q1.z for q1, *_ in box.iter_z_slices_nonnegative(depth=depth)]
+    assert bounded == [z for z in every if z < depth]
