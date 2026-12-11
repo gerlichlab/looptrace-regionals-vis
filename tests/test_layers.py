@@ -1,6 +1,8 @@
 """Tests for the parsing of data and building of layers"""
 
 import csv
+import hashlib
+import json
 from typing import Any, cast
 
 import pytest
@@ -171,3 +173,73 @@ def test_a_spot_without_a_trace_id_has_no_trace_label(tmp_path, naming, monkeypa
     # The others' trace IDs, read as floats beside the blank, show as integers.
     assert labels[NonNuclearRoi.__name__] == ["", "i=13, t=20"]
     assert labels[MergedRoi.__name__] == ["i=3, t=13", "i=6, t=16", "i=11, t=19"]
+
+
+# What v0.11.0 built for the example folders, each layer by its color: a digest of
+# its vertices and of its parameters but its name (shape types, colors, features and
+# text), with the settings for labels off and on. Both namings give the same.
+V0_11_0_LAYER_DIGESTS = {
+    "settings off": {
+        IBM_BLUE: "bbe19bb6e9e16cda",
+        IBM_PURPLE: "4695c39216865fec",
+        IBM_PINK: "729f1a05b56c0fc3",
+        IBM_ORANGE: "6b21608579354542",
+        IBM_YELLOW: "2e5ef34f5f46bd8b",
+    },
+    "settings on": {
+        IBM_BLUE: "5b4c79b068b6db8a",
+        IBM_PURPLE: "4695c39216865fec",
+        IBM_PINK: "8d3f1d82f6be1ffa",
+        IBM_ORANGE: "15f5ad24a1af230e",
+        IBM_YELLOW: "2e5ef34f5f46bd8b",
+    },
+}
+
+
+def layer_digests(folder) -> dict[str, str]:
+    """Each layer's digest, by its color, of all it holds but its name."""
+    read = get_reader(folder)
+    assert read is not None
+    digests = {}
+    for data, params, kind in read(folder):
+        content = {
+            "kind": kind,
+            "vertices": [
+                [[float(v) for v in vertex] for vertex in shape] for shape in data
+            ],
+            "params": {k: v for k, v in params.items() if k != "name"},
+        }
+        encoded = json.dumps(content, sort_keys=True, default=str).encode()
+        digests[str(params[COLOR_PARAMS_KEY])] = hashlib.sha256(encoded).hexdigest()[
+            :16
+        ]
+    return digests
+
+
+@pytest.mark.parametrize("settings", V0_11_0_LAYER_DIGESTS)
+@pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
+def test_the_example_folders_give_the_layers_v0_11_0_gave(
+    naming, settings, monkeypatch
+):
+    for name in (
+        "LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS",
+        "LOOPTRACE__DISPLAY_PROXIMITY_REJECTS_ANNOTATION",
+    ):
+        if settings == "settings on":
+            monkeypatch.setenv(name, "1")
+        else:
+            monkeypatch.delenv(name, raising=False)
+    assert layer_digests(EXAMPLE_FOLDERS[naming]) == V0_11_0_LAYER_DIGESTS[settings]
+
+
+@pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
+def test_each_shape_has_its_label(naming, monkeypatch):
+    monkeypatch.setenv("LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS", "1")
+    monkeypatch.setenv("LOOPTRACE__DISPLAY_PROXIMITY_REJECTS_ANNOTATION", "1")
+    folder = EXAMPLE_FOLDERS[naming]
+    read = get_reader(folder)
+    assert read is not None
+    for data, params, _ in read(folder):
+        features = cast("dict[str, list[str]]", params["features"])
+        shape_types = cast("list[str]", params["shape_type"])
+        assert len(features["label"]) == len(data) == len(shape_types)

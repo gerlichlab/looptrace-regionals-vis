@@ -237,17 +237,16 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
                     logging.warning(f"No ROIs of type {roi_type}")  # noqa: G004
                     continue
 
-                # 1. build up the points for a layer.
+                # 1. build up the points for a layer. A ROI's z-slices are listed
+                # once, and its shapes and its label are taken from the one list, so
+                # a layer's shapes and features can't differ in number.
+                slices_by_roi = [
+                    list(r.bounding_box.iter_z_slices_nonnegative()) for r in rois
+                ]
                 corners: list[list[list[int | FloatLike]]] = []
                 shapes: list[str] = []
-                for r in rois:
-                    for (
-                        q1,
-                        q2,
-                        q3,
-                        q4,
-                        is_center_slice,
-                    ) in r.bounding_box.iter_z_slices_nonnegative():
+                for r, slices in zip(rois, slices_by_roi, strict=True):
+                    for q1, q2, q3, q4, is_center_slice in slices:
                         corners.append(
                             [
                                 [r.timepoint, r.channel, *_point_to_list(pt)]
@@ -276,8 +275,10 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
                             "features": {
                                 "label": [
                                     label
-                                    for r, label in zip(rois, labels, strict=True)
-                                    for _ in r.bounding_box.iter_z_slices_nonnegative()
+                                    for slices, label in zip(
+                                        slices_by_roi, labels, strict=True
+                                    )
+                                    for _ in slices
                                 ]
                             },
                             "text": {
