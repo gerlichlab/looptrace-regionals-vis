@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import warnings
 from typing import Any, cast
 
 import dask.array as da
@@ -21,7 +22,7 @@ from looptrace_regionals_vis.image_store import (
     ImageStoreError,
     open_store,
 )
-from looptrace_regionals_vis.reader import get_reader
+from looptrace_regionals_vis.reader import PixelModeWarning, get_reader
 
 SHAPE = (4, 3, 6, 32, 40)  # t, c, z, y, x
 SCALE = (1.0, *VOXEL_UM)
@@ -238,3 +239,82 @@ def test_spots_beyond_the_store_s_image_are_drawn_in_pixels(tmp_path):
     )
     write_record(exp.fov_folder, store=exp.store.absolute().as_posix())
     assert in_pixels(read(exp.fov_folder))
+
+
+# The note on a folder drawn in pixels
+
+
+def read_with_one_note(folder) -> str:
+    """Read a folder, and give the one note it gives, on its spots drawn in pixels."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        layers = read(folder)
+    notes = [w for w in caught if issubclass(w.category, PixelModeWarning)]
+    assert len(notes) == 1, [str(w.message) for w in caught]
+    assert in_pixels(layers)
+    return str(notes[0].message)
+
+
+ARRAY_TO_DRAG = "[EXPERIMENT]/images_zarr3/seq_images_zarr/P0001.zarr/0"
+
+
+def test_a_folder_without_a_record_says_to_drag_the_store_s_array(tmp_path):
+    exp = make_experiment(tmp_path, shape=SHAPE, spots=SPOTS, record=False)
+    note = read_with_one_note(exp.fov_folder)
+    assert "The regional spots of P0001 are drawn in pixels" in note
+    assert "names no image store, as looptrace before 0.27.0 named none" in note
+    assert f"drag the store's image array, {ARRAY_TO_DRAG}" in note
+    assert "napari builtins" in note
+    assert "put a copy of the store in the folder" not in note
+
+
+def test_a_folder_whose_store_is_gone_says_where_it_was_looked_for(tmp_path):
+    exp = make_experiment(tmp_path, shape=SHAPE, spots=SPOTS)
+    shutil.rmtree(exp.store)
+    note = read_with_one_note(exp.fov_folder)
+    assert "its image store, P0001.zarr, is at none of the places looked at" in note
+    assert f"{exp.store}: no store" in note
+    assert ARRAY_TO_DRAG in note
+    assert "put a copy of the store in the folder, as P0001.zarr" in note
+
+
+def test_a_folder_whose_store_has_another_shape_says_so(tmp_path):
+    exp = make_experiment(tmp_path, shape=SHAPE, spots=SPOTS)
+    write_record(
+        exp.fov_folder, store=exp.store.absolute().as_posix(), shape=(4, 3, 6, 32, 41)
+    )
+    note = read_with_one_note(exp.fov_folder)
+    assert "a store of shape [4, 3, 6, 32, 40], not [4, 3, 6, 32, 41]" in note
+
+
+def test_a_folder_whose_record_can_t_be_read_says_so(tmp_path):
+    exp = make_experiment(tmp_path, shape=SHAPE, spots=SPOTS)
+    (exp.fov_folder / "P0001.image_store.json").write_text("{")
+    assert "Can't read" in read_with_one_note(exp.fov_folder)
+
+
+def test_spots_beyond_the_store_say_where_they_lie(tmp_path):
+    exp = make_experiment(
+        tmp_path,
+        shape=SHAPE,
+        spots=[*SPOTS, Spot(index=3, timepoint=4, channel=1, z=1.0, y=5.0, x=5.0)],
+    )
+    write_record(exp.fov_folder, store=exp.store.absolute().as_posix())
+    note = read_with_one_note(exp.fov_folder)
+    assert "has 4 timepoints and 3 channels" in note
+    assert "(timepoint, channel) [(4, 1)]" in note
+
+
+def test_a_folder_shown_with_its_image_gives_no_note(tmp_path):
+    exp = make_experiment(tmp_path, shape=SHAPE, spots=SPOTS)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        read(exp.fov_folder)
+    assert not [w for w in caught if issubclass(w.category, PixelModeWarning)]
+
+
+def test_a_folder_without_spots_or_record_gives_no_note(tmp_path):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        assert read(tmp_path) == []
+    assert not caught

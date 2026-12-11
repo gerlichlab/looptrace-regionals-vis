@@ -80,6 +80,12 @@ ignore-words-list = "jupyter,iff"
 check-filenames = true
 uri-ignore-words-list = "*"
 
+[tool.pytest.ini_options]
+# The example folders, and most of the tests' folders, name no image store, so the
+# plugin draws their spots in pixels and says so; the tests of that note catch it
+# themselves.
+filterwarnings = ["ignore::looptrace_regionals_vis.reader.PixelModeWarning"]
+
 [tool.pyright]
 include = ["looptrace_regionals_vis", "tests"]
 # The package itself gets strict checking; the tests get the standard level.

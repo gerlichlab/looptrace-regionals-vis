@@ -2,6 +2,7 @@
 
 import importlib
 import logging
+import warnings
 from collections import Counter
 from collections.abc import Callable, Sequence
 from enum import Enum
@@ -204,8 +205,8 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
             # The spots alone, in pixels, with a channel axis, as before there was a
             # record of the image store.
             if why_not is not None and rois_by_type:
-                logging.warning(
-                    "Regional spots in pixels, without the image: %s", why_not
+                warnings.warn(
+                    PixelModeWarning(_pixel_mode_note(folder, why_not)), stacklevel=2
                 )
             return [_shapes_layer(t, rois, image=None) for t, rois in rois_by_type]
         # The image, a layer per channel, and the spots in its frame: a layer per kind,
@@ -228,6 +229,44 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
         return layers
 
     return build_layers
+
+
+class PixelModeWarning(UserWarning):
+    """The spots of a folder are drawn in pixels, without the image.
+
+    napari shows a warning as a notification in its window, and in the terminal.
+    """
+
+
+def _pixel_mode_note(folder: Path, why: str) -> str:
+    """Say why a folder's spots are drawn without the image, and how to see it.
+
+    Parameters
+    ----------
+    folder : Path
+        The folder of a field of view's tables.
+    why : str
+        Why the image isn't shown.
+
+    Returns
+    -------
+    str
+        The note: why, and what to drag into napari to see the image.
+
+    """
+    store = f"{folder.name}.zarr"
+    copy = (
+        f" Or put a copy of the store in the folder, as {store}, and open the folder again."
+        if record_paths(folder)
+        else ""
+    )
+    return (
+        f"The regional spots of {folder.name} are drawn in pixels, with a channel axis,"
+        f" without the image: {why}. To see them on the image, drag the store's image"
+        f" array, [EXPERIMENT]/images_zarr3/seq_images_zarr/{store}/0, into napari and"
+        " open it with napari builtins; the store opened with napari-ome-zarr doesn't"
+        f" line up with them.{copy}"
+    )
 
 
 def _read_rois(folder: Path) -> list[tuple[type[Roi], list[Roi]]]:
@@ -319,7 +358,9 @@ def _find_image(
     """
     records = record_paths(folder)
     if not records:
-        return None, f"{folder} names no image store"
+        return None, (
+            "the folder names no image store, as looptrace before 0.27.0 named none"
+        )
     try:
         record = read_record(records[0])
     except ImageStoreRecordError as error:
@@ -327,7 +368,10 @@ def _find_image(
     search = find_store(folder, record)
     if search.store is None:
         places = "; ".join(f"{place}: {what}" for place, what in search.tried)
-        return None, f"the image store {record.path.name} is found nowhere ({places})"
+        return None, (
+            f"its image store, {record.path.name}, is at none of the places looked at"
+            f" ({places})"
+        )
     try:
         image = open_store(search.store)
     except (ImageStoreError, OSError, KeyError, TypeError) as error:
