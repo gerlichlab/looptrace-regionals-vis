@@ -15,6 +15,8 @@ let py312 = pkgs.python312;
       else pkgs.lib.concatStrings [ " --with " (pkgs.lib.concatStringsSep "," poetryExtras) ]
     );
 in
+# napari and PyQt6 are installed on macOS only, as pyproject.toml marks them.
+assert pkgs.stdenv.isDarwin || throw "looptrace-regionals-vis: the development shell and viewing with napari are supported on macOS only. See README.md, Platforms.";
 pkgs.mkShell {
   name = "looptrace-regionals-vis-env";
   buildInputs = [ pkgs.poetry ] ++ (if dev then [
