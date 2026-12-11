@@ -12,6 +12,7 @@ from gertils.types import NucleusNumber, TraceIdFrom0
 from pandas.errors import EmptyDataError
 
 from .bounding_box import BoundingBox3D
+from .image_store import record_paths
 from .point import FloatLike, Point3D
 from .roi import (
     MergeContributorRoi,
@@ -149,8 +150,9 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
     Reader or None
         A parser for the folder, or None for a sequence of paths, for a path
         that is no existing folder, such as a single file, and for a folder
-        with more than one table of a kind, or with more than one table of
-        ROIs of no kind the plugin reads.
+        with more than one table of a kind, with more than one table of
+        ROIs of no kind the plugin reads, or with more than one record of its
+        image store.
 
     """
 
@@ -167,16 +169,9 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
         do_not_parse("Path to parse must exist as directory.")
         return None
 
-    # See if the contents of the folder have at most 1 of each kind of data.
-    count_by_kind = Counter(
-        InputFileContentType.from_filepath(f)
-        for f in path.iterdir()
-        if _is_plausible_input_file(f)
-    )
-    if any(n != 1 for n in count_by_kind.values()):
-        do_not_parse(
-            f"Count of file by data kind doesn't support reading from {path}: {count_by_kind}"
-        )
+    refusal = _why_refused(path)
+    if refusal is not None:
+        do_not_parse(refusal)
         return None
 
     # Create the parser.
@@ -295,6 +290,36 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
         return layers
 
     return build_layers
+
+
+def _why_refused(folder: Path) -> Optional[str]:
+    """Say why a folder isn't read, or give None if it is.
+
+    A folder holds at most one table of each kind, and names at most one image
+    store.
+
+    Parameters
+    ----------
+    folder : Path
+        The folder napari is to open.
+
+    Returns
+    -------
+    str or None
+        Why the folder isn't read, or None if it is.
+
+    """
+    count_by_kind = Counter(
+        InputFileContentType.from_filepath(f)
+        for f in folder.iterdir()
+        if _is_plausible_input_file(f)
+    )
+    if any(n != 1 for n in count_by_kind.values()):
+        return f"Count of file by data kind doesn't support reading from {folder}: {count_by_kind}"
+    records = record_paths(folder)
+    if len(records) > 1:
+        return f"More than one record of an image store in {folder}: {[r.name for r in records]}"
+    return None
 
 
 def _labels(rois: Sequence[Roi]) -> list[str]:
