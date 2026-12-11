@@ -46,12 +46,6 @@ optional = true
 [tool.poetry.group.coverage.dependencies]
 coverage = ">=7.5.0"
 
-[tool.poetry.group.dev]
-optional = true
-
-[tool.poetry.group.dev.dependencies]
-pytest = "^7.2.0"
-
 [tool.poetry.group.formatting]
 optional = true
 
