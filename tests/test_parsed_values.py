@@ -102,25 +102,30 @@ def test_spots_with_trace_ids_are_parsed(naming):
     path = table_of_kind(FOLDER_BY_NAMING[naming], InputFileContentType.NucleiLabeled)
     rois = _parse_non_contributor_non_proximal_rois(path)
     observed = [
-        (type(r).__name__, r.timepoint, r.channel)
-        + (
-            (r.id, r.traceId.get, r.trace_partners, r.nucleus_number.get)
-            if isinstance(r, (SingletonRoi, MergedRoi))
-            else ()
+        (
+            type(r).__name__,
+            r.id,
+            r.timepoint,
+            r.channel,
+            None if r.traceId is None else r.traceId.get,
+            r.trace_partners,
+            r.nucleus_number.get if isinstance(r, (SingletonRoi, MergedRoi)) else None,
+            r.contributors if isinstance(r, (MergedRoi, NonNuclearRoi)) else set(),
         )
-        + ((r.contributors,) if isinstance(r, MergedRoi) else ())
         for r in rois
     ]
     assert observed == [
-        (MergedRoi.__name__, 79, 0, 3, 13, {5}, 3, {100, 101}),
-        (SingletonRoi.__name__, 79, 0, 4, 14, set(), 2),
-        (SingletonRoi.__name__, 79, 0, 5, 13, {3}, 3),
-        (MergedRoi.__name__, 79, 0, 6, 16, {7, 12}, 7, {102, 110}),
-        (SingletonRoi.__name__, 79, 0, 7, 16, {6, 12}, 7),
-        (SingletonRoi.__name__, 79, 0, 8, 17, set(), 4),
-        (NonNuclearRoi.__name__, 79, 0),
-        (MergedRoi.__name__, 79, 0, 11, 19, set(), 4, {121, 131}),
-        (SingletonRoi.__name__, 79, 0, 12, 16, {6, 7}, 5),
+        (MergedRoi.__name__, 3, 79, 0, 13, {5}, 3, {100, 101}),
+        (SingletonRoi.__name__, 4, 79, 0, 14, set(), 2, set()),
+        (SingletonRoi.__name__, 5, 79, 0, 13, {3}, 3, set()),
+        (MergedRoi.__name__, 6, 79, 0, 16, {7, 12}, 7, {102, 110}),
+        (SingletonRoi.__name__, 7, 79, 0, 16, {6, 12}, 7, set()),
+        (SingletonRoi.__name__, 8, 79, 0, 17, set(), 4, set()),
+        # Outside every nucleus: a singleton, and the result of a merge
+        (NonNuclearRoi.__name__, 10, 79, 0, 18, set(), None, set()),
+        (MergedRoi.__name__, 11, 79, 0, 19, set(), 4, {121, 131}),
+        (SingletonRoi.__name__, 12, 79, 0, 16, {6, 7}, 5, set()),
+        (NonNuclearRoi.__name__, 13, 79, 0, 20, set(), None, {140, 141}),
     ]
     assert rois[0].bounding_box == BoundingBox3D(
         center=Point3D(z=16.527137137619988, y=422.5165732477932, x=667.2129969610728),

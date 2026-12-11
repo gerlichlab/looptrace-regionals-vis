@@ -1,7 +1,7 @@
 """Region of interest (ROI) abstractions"""
 
 from dataclasses import dataclass
-from typing import Protocol, cast
+from typing import Optional, Protocol, cast
 
 from gertils.types import NucleusNumber, TraceIdFrom0
 
@@ -76,15 +76,33 @@ class ProximityRejectedRoi(RegionOfInterest):
 
 @dataclass(kw_only=True, frozen=True)
 class NonNuclearRoi(RegionOfInterest):
-    """A ROI which was rejected on account of not being in a nucleus"""
+    """A ROI which passed filters and lies outside every nucleus
 
+    Like a ROI inside a nucleus, it's either a singleton or the result of a merge,
+    and it keeps what a SingletonRoi or MergedRoi keeps but the nucleus: its
+    contributors are empty if it's no merge's result.
+    """
+
+    id: RoiId
     timepoint: Timepoint
     channel: Channel
     bounding_box: BoundingBox3D
+    contributors: set[RoiId]  # which ROIs were merged into this one, if any
+    traceId: Optional[TraceIdFrom0]
+    trace_partners: set[RoiId]  # which ROIs are part of the same trace
+
+    def __post_init__(self) -> None:
+        if self.contributors:
+            _check_contributors(self)
+
+    @property
+    def is_merged(self) -> bool:
+        """Whether this ROI is the result of a merge"""
+        return bool(self.contributors)
 
     @property
     def color(self) -> str:
-        """A ROI rejected on account of non-nuclearity is orange."""
+        """A ROI outside every nucleus is orange."""
         return IBM_ORANGE
 
 
@@ -96,7 +114,7 @@ class SingletonRoi(RegionOfInterest):
     timepoint: Timepoint
     channel: Channel
     bounding_box: BoundingBox3D
-    traceId: TraceIdFrom0
+    traceId: Optional[TraceIdFrom0]
     trace_partners: set[RoiId]  # which ROIs are part of the same trace
     nucleus_number: NucleusNumber
 
@@ -115,26 +133,31 @@ class MergedRoi(RegionOfInterest):
     channel: Channel
     bounding_box: BoundingBox3D
     contributors: set[RoiId]
-    traceId: TraceIdFrom0
+    traceId: Optional[TraceIdFrom0]
     trace_partners: set[RoiId]  # which ROIs are part of the same trace
     nucleus_number: NucleusNumber
 
     def __post_init__(self) -> None:
-        # Checked at run time, since callers may pass any type despite the annotation.
-        if not isinstance(cast("object", self.contributors), set):
-            raise TypeError(
-                f"For a {self.__class__.__name__}, contributors must be set, not {type(self.contributors).__name__}"
-            )
-        if len(self.contributors) < 2:  # noqa: PLR2004
-            raise ValueError(
-                f"A {self.__class__.__name__} must have at least 2 contributors, got {len(self.contributors)}"
-            )
-        if self.id in self.contributors:
-            raise ValueError(
-                f"A {self.__class__.__name__}'s index can't be in its collection of contributors"
-            )
+        _check_contributors(self)
 
     @property
     def color(self) -> str:
         """A merged ROI is yellow."""
         return IBM_YELLOW
+
+
+def _check_contributors(roi: MergedRoi | NonNuclearRoi) -> None:
+    """Check that a merge's result names at least 2 other ROIs as merged into it."""
+    # Checked at run time, since callers may pass any type despite the annotation.
+    if not isinstance(cast("object", roi.contributors), set):
+        raise TypeError(
+            f"For a {roi.__class__.__name__}, contributors must be set, not {type(roi.contributors).__name__}"
+        )
+    if len(roi.contributors) < 2:  # noqa: PLR2004
+        raise ValueError(
+            f"A {roi.__class__.__name__} must have at least 2 contributors, got {len(roi.contributors)}"
+        )
+    if roi.id in roi.contributors:
+        raise ValueError(
+            f"A {roi.__class__.__name__}'s index can't be in its collection of contributors"
+        )

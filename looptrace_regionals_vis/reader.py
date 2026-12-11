@@ -2,7 +2,7 @@
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Sized
+from collections.abc import Callable, Sequence
 from enum import Enum
 from pathlib import Path
 from typing import Any, Literal, Optional, cast
@@ -28,7 +28,6 @@ from .types import Channel, LayerParams, PathLike, PathOrPaths, RoiId, Timepoint
 
 # Aliases
 FullDataLayer = tuple[list[list[list[int | FloatLike]]], LayerParams, Literal["shapes"]]
-IdAndContributors = tuple[RoiId, set[RoiId]]
 # get_reader gives a reader only for a single folder, the one the reader is called with.
 Reader = Callable[[PathLike], list[FullDataLayer]]
 # A row of a table, from column name to value. pandas types each value by its column.
@@ -133,7 +132,7 @@ class InputFileContentType(Enum):
         return cls.from_filename(fp.name)
 
 
-def get_reader(path: PathOrPaths) -> Optional[Reader]:  # noqa: PLR0915
+def get_reader(path: PathOrPaths) -> Optional[Reader]:
     """Get a parser with which to build layer data from a folder of tables.
 
     The main interface for the napari plugin reader contribution. napari calls this
@@ -181,7 +180,7 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:  # noqa: PLR0915
         return None
 
     # Create the parser.
-    def build_layers(folder: PathLike) -> list[FullDataLayer]:  # noqa: PLR0915
+    def build_layers(folder: PathLike) -> list[FullDataLayer]:
         # Map (uniquely!) each data kind/status to a file to parse.
         file_by_kind: dict[InputFileContentType, Path] = {}
         for fp in filter(_is_plausible_input_file, Path(folder).iterdir()):
@@ -269,109 +268,24 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:  # noqa: PLR0915
                     COLOR_PARAMS_KEY: layer_color,
                 }
 
-                features: dict[str, Sized] = {}
-                format_string_parts: list[str] = []
-
-                # 3. Add text if necessary based on ROI type.
-                # Add the merge index for merge input or output record.
-                # Add the trace ID whenever > 1 ROI is in the same trace.
-                if roi_type in [MergeContributorRoi, MergedRoi, SingletonRoi]:
-                    if roi_type in [MergeContributorRoi, MergedRoi]:
-                        features.update(
-                            {
-                                "mergeId": [
-                                    r.id if isinstance(r, MergedRoi) else r.merge_index
-                                    for r in cast(
-                                        "list[MergeContributorRoi | MergedRoi]", rois
-                                    )
+                # 3. Label each ROI as its kind is labeled, if any ROI has a label.
+                labels = _labels(rois)
+                if any(labels):
+                    params.update(
+                        {
+                            "features": {
+                                "label": [
+                                    label
+                                    for r, label in zip(rois, labels, strict=True)
                                     for _ in r.bounding_box.iter_z_slices_nonnegative()
                                 ]
-                            }
-                        )
-                        # NB: this is more like "ID after merge step", so it applies
-                        # even to the singleton ROIs.
-                        format_string_parts.append("i={mergeId}")
-                    if roi_type in [MergedRoi, SingletonRoi]:
-                        logging.debug(
-                            "Adding trace IDs to display for ROIs of type: %s",
-                            roi_type.__name__,
-                        )
-                        features.update(
-                            {
-                                "traceId": [
-                                    r.traceId.get
-                                    for r in cast(
-                                        "list[MergedRoi | SingletonRoi]", rois
-                                    )
-                                    for _ in r.bounding_box.iter_z_slices_nonnegative()
-                                ]
-                            }
-                        )
-                        format_string_parts.append("t={traceId}")
-                    if roi_type == SingletonRoi:
-                        if display_roi_id_for_singletons():
-                            logging.debug(
-                                "Adding ROI ID to display for ROIs of type: %s",
-                                roi_type.__name__,
-                            )
-                            features.update(
-                                {
-                                    "roiId": [
-                                        r.id
-                                        for r in cast("list[SingletonRoi]", rois)
-                                        for _ in r.bounding_box.iter_z_slices_nonnegative()
-                                    ]
-                                }
-                            )
-                            # NB: this ROI set is disjoint with other which generates a i=... format string
-                            format_string_parts.append("i={roiId}")
-                        else:
-                            logging.debug(
-                                "Skipping addition of ROI IDs for ROIs of type: %s",
-                                roi_type.__name__,
-                            )
-                elif roi_type == ProximityRejectedRoi:
-                    # Checked at run time, though the setting is annotated as an int.
-                    match cast(
-                        "object", get_maximum_number_of_proximity_partners_to_display()
-                    ):
-                        case 0:
-                            logging.debug(
-                                "Skipping annotation for ROIs of type: %s",
-                                roi_type.__name__,
-                            )
-                        case int(max_neighbors):
-                            logging.debug(
-                                "Adding annotation for ROIs of type: %s",
-                                roi_type.__name__,
-                            )
-                            features = {
-                                "proximityAnnotation": [
-                                    f"{r.id}: {_get_proximity_rejects_neighbors_text(r, limit=max_neighbors)}"
-                                    for r in cast("list[ProximityRejectedRoi]", rois)
-                                    for _ in r.bounding_box.iter_z_slices_nonnegative()
-                                ]
-                            }
-                            format_string_parts.append("{proximityAnnotation}")
-                        case x:
-                            raise TypeError(
-                                f"Expected an integer for maximum number of proximity partners to display, but got {type(x).__name__}"
-                            )
-
-                if features:
-                    if not format_string_parts:
-                        raise RuntimeError(
-                            "Features is nonempty but format string parts is empty"
-                        )
-                    text_properties: dict[str, object] = {
-                        "string": ", ".join(format_string_parts),
-                        "size": TEXT_SIZE,
-                        "color": layer_color,
-                    }
-                    params.update({"features": features, "text": text_properties})
-                    logging.debug(
-                        "Feature counts: %s",
-                        ", ".join(f"{k} -> {len(vs)}" for k, vs in features.items()),
+                            },
+                            "text": {
+                                "string": "{label}",
+                                "size": TEXT_SIZE,
+                                "color": layer_color,
+                            },
+                        }
                     )
 
                 # 4. Add the layer to the growing collection.
@@ -380,6 +294,62 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:  # noqa: PLR0915
         return layers
 
     return build_layers
+
+
+def _labels(rois: Sequence[Roi]) -> list[str]:
+    """Get each ROI's text, empty for a ROI without one.
+
+    A ROI that results from a merge shows its own index, ``i=<index>``, and a merge
+    contributor the index of the merge's result. A ROI with a trace ID shows it,
+    ``t=<trace ID>``, inside a nucleus or outside every nucleus alike. A singleton
+    shows its index if the setting for that is on, and a ROI rejected for proximity
+    its index and its neighbors' if the setting for those is on.
+
+    Parameters
+    ----------
+    rois : Sequence[Roi]
+        The ROIs to label.
+
+    Returns
+    -------
+    list of str
+        Each ROI's text, in the order of the ROIs.
+
+    """
+    show_singleton_ids: bool = display_roi_id_for_singletons()
+    # Checked at run time, though the setting is annotated as an int.
+    max_neighbors = cast(
+        "object", get_maximum_number_of_proximity_partners_to_display()
+    )
+    if not isinstance(max_neighbors, int):
+        raise TypeError(
+            f"Expected an integer for maximum number of proximity partners to display, but got {type(max_neighbors).__name__}"
+        )
+
+    def label(roi: Roi) -> str:
+        match roi:
+            case MergeContributorRoi():
+                return f"i={roi.merge_index}"
+            case ProximityRejectedRoi():
+                return (
+                    f"{roi.id}: {_get_proximity_rejects_neighbors_text(roi, limit=max_neighbors)}"
+                    if max_neighbors > 0
+                    else ""
+                )
+            case MergedRoi() | SingletonRoi() | NonNuclearRoi():
+                merged = isinstance(roi, MergedRoi) or (
+                    isinstance(roi, NonNuclearRoi) and roi.is_merged
+                )
+                parts: list[str] = []
+                if merged:
+                    parts.append(f"i={roi.id}")
+                if roi.traceId is not None:
+                    parts.append(f"t={roi.traceId.get}")
+                if not merged and show_singleton_ids:
+                    parts.append(f"i={roi.id}")
+                return ", ".join(parts)
+
+    return [label(r) for r in rois]
 
 
 def _get_proximity_rejects_neighbors_text(
@@ -461,54 +431,12 @@ def _read_spots_table(path: Path) -> pd.DataFrame:
 def _parse_non_contributor_non_proximal_rois(
     path: Path,
 ) -> list[NonNuclearRoi | SingletonRoi | MergedRoi]:
-    rois: list[NonNuclearRoi | SingletonRoi | MergedRoi] = []
     try:
         data = _read_spots_table(path)
     except EmptyDataError:
         logging.warning("Empty data file: %s", path)
         return []
-    for _, row in data.iterrows():
-        (
-            roiId,
-            time,
-            channel,
-            box,
-            traceId,
-            trace_partners,
-            maybe_nuc_num,
-            maybe_id_and_contribs,
-        ) = _parse_nucleus_labeled_record(row)
-        roi: NonNuclearRoi | SingletonRoi | MergedRoi
-        match (maybe_nuc_num, maybe_id_and_contribs):
-            case (None, _):
-                roi = NonNuclearRoi(timepoint=time, channel=channel, bounding_box=box)
-            case (nuc_num, None):
-                roi = SingletonRoi(
-                    id=roiId,
-                    timepoint=time,
-                    channel=channel,
-                    bounding_box=box,
-                    traceId=traceId,
-                    trace_partners=trace_partners,
-                    nucleus_number=nuc_num,
-                )
-            case (nuc_num, (main_id, contrib_ids)):
-                roi = MergedRoi(
-                    id=main_id,
-                    timepoint=time,
-                    channel=channel,
-                    bounding_box=box,
-                    nucleus_number=nuc_num,
-                    traceId=traceId,
-                    trace_partners=trace_partners,
-                    contributors=contrib_ids,
-                )
-            case _:
-                raise Exception(  # noqa: TRY002
-                    f"Could not determine how to build ROI! maybe_nuc_num={maybe_nuc_num}, maybe_id_and_contribs={maybe_id_and_contribs}"
-                )
-        rois.append(roi)
-    return rois
+    return [_parse_nucleus_labeled_record(row) for _, row in data.iterrows()]
 
 
 def _parse_proximity_rejects(
@@ -599,52 +527,64 @@ def _parse_merge_contributor_record(row: "pd.Series[Any]") -> MergeContributorRo
 
 def _parse_nucleus_labeled_record(
     row: "pd.Series[Any]",
-) -> tuple[
-    RoiId,
-    Timepoint,
-    Channel,
-    BoundingBox3D,
-    TraceIdFrom0,
-    set[RoiId],
-    Optional[NucleusNumber],
-    Optional[IdAndContributors],
-]:
+) -> NonNuclearRoi | SingletonRoi | MergedRoi:
     record: Record = _record(row)
 
-    roiId: RoiId = record[SPOT_INDEX_COLUMN]
-    traceId: TraceIdFrom0 = TraceIdFrom0(record[TRACE_ID_COLUMN])
+    roi_id: RoiId = record[SPOT_INDEX_COLUMN]
+    trace_id: Optional[TraceIdFrom0] = _parse_trace_id(record)
+    # A table from before trace IDs were assigned has no trace partners either.
     trace_partners: set[RoiId] = _parse_roi_ids_field(record, key=TRACE_PARTNERS_COLUMN)
-
-    raw_nuc_num: int = record[NUCLEUS_COLUMN]
-    maybe_nuc_num: Optional[NucleusNumber] = (
-        None if raw_nuc_num == 0 else NucleusNumber(raw_nuc_num)
-    )
-
-    merge_column_name = NEIGHBORS_COLUMN
-    id_and_contribs: Optional[IdAndContributors]
-    raw_merge_indices = record[merge_column_name]
-    if (
-        raw_merge_indices is None
-        or raw_merge_indices == ""
-        or pd.isna(raw_merge_indices)
-    ):
-        id_and_contribs = None
-    else:
-        roi_id: RoiId = record[SPOT_INDEX_COLUMN]
-        contribs = _parse_roi_ids_field(record, key=merge_column_name)
-        id_and_contribs = (roi_id, contribs)
-
+    # A merge's result lists the ROIs merged into it; any other ROI lists none.
+    contributors: set[RoiId] = _parse_roi_ids_field(record, key=NEIGHBORS_COLUMN)
     time, channel, box = _parse_time_channel_box_trio(record)
 
-    return (
-        roiId,
-        time,
-        channel,
-        box,
-        traceId,
-        trace_partners,
-        maybe_nuc_num,
-        id_and_contribs,
+    raw_nuc_num: int = record[NUCLEUS_COLUMN]
+    if raw_nuc_num == 0:
+        return NonNuclearRoi(
+            id=roi_id,
+            timepoint=time,
+            channel=channel,
+            bounding_box=box,
+            contributors=contributors,
+            traceId=trace_id,
+            trace_partners=trace_partners,
+        )
+    nucleus = NucleusNumber(raw_nuc_num)
+    if contributors:
+        return MergedRoi(
+            id=roi_id,
+            timepoint=time,
+            channel=channel,
+            bounding_box=box,
+            contributors=contributors,
+            traceId=trace_id,
+            trace_partners=trace_partners,
+            nucleus_number=nucleus,
+        )
+    return SingletonRoi(
+        id=roi_id,
+        timepoint=time,
+        channel=channel,
+        bounding_box=box,
+        traceId=trace_id,
+        trace_partners=trace_partners,
+        nucleus_number=nucleus,
+    )
+
+
+def _parse_trace_id(record: Record) -> Optional[TraceIdFrom0]:
+    """Get a record's trace ID, or None for a table or a row without one.
+
+    A column of trace IDs with a blank is read as floating-point numbers, so a
+    whole number of any type is taken.
+    """
+    raw_value = record.get(TRACE_ID_COLUMN)
+    if raw_value is None or pd.isna(raw_value):
+        return None
+    if isinstance(raw_value, (int, float)) and float(raw_value).is_integer():
+        return TraceIdFrom0(int(raw_value))
+    raise TypeError(
+        f"Got {type(raw_value)}, not a whole number, from '{TRACE_ID_COLUMN}': {raw_value}"
     )
 
 
@@ -654,7 +594,8 @@ def _parse_roi_ids_field(
     key: str,
     intra_field_delimiter: str = " ",
 ) -> set[RoiId]:
-    raw_value = row[key]
+    # A table may lack the column, as one from before trace IDs lacks trace partners.
+    raw_value = row.get(key)
     result: set[RoiId]
     if isinstance(raw_value, int):
         result = {raw_value}

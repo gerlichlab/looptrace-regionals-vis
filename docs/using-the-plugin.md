@@ -44,7 +44,7 @@ Spot shape differs by $z$-slice; the $z$-slice closest to the truncated $z$-coor
 Some spots are labeled:
 * For the spots _resulting from_ a merger, you should see the index of the spot itself (`i=<merge index>`).
 * For the spots _contributing to_ a merger, you should see the index of the spot the merger resulted in (`i=<merge index>`).
-* For the retained spots inside a nucleus (pink or yellow), you should see the ID of the trace each belongs to (`t=<trace ID>`). The spots outside every nucleus (orange) have no label.
+* For the retained spots, you should see the ID of the trace each belongs to (`t=<trace ID>`). The spots outside every nucleus (orange) are labeled like those inside one (pink or yellow): a merge's result among them shows its index too.
 
 ### Necessary data files
 1. The image array of each field of view you wish to view, `P0001.zarr/0` (see the [quickstart](#quickstart))

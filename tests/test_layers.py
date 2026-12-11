@@ -1,5 +1,8 @@
 """Tests for the parsing of data and building of layers"""
 
+import csv
+from typing import Any, cast
+
 import pytest
 
 from looptrace_regionals_vis import get_package_examples_folder
@@ -55,3 +58,116 @@ def determine_parameters(folder) -> list[LayerParams]:
     except ValueError as e:
         raise RuntimeError("Expected successful data parse but didn't get it!") from e
     return [params for _, params, _ in layers]
+
+
+# Spots outside every nucleus are labeled by the rules of those inside one
+# (gerlichlab/looptrace#462): each the ID of its trace, and a merge's result its index.
+EXAMPLE_FOLDERS = {
+    "0.27.0": get_package_examples_folder(),
+    "0.26.x": get_package_examples_folder() / "legacy",
+}
+
+
+def labels_by_layer(folder) -> dict[str, list[str] | None]:
+    """Each layer's distinct labels, in the order of the spots that first show them.
+
+    None for a layer without text. A spot has a shape, and its label, on each of its
+    z-slices, and spots of one trace may share a label.
+    """
+    result: dict[str, list[str] | None] = {}
+    for params in determine_parameters(folder):
+        name = str(params["name"])
+        if "text" not in params:
+            result[name] = None
+            continue
+        text = cast("dict[str, Any]", params["text"])
+        features = cast("dict[str, list[str]]", params["features"])
+        assert text["string"] == "{label}"
+        result[name] = list(dict.fromkeys(features["label"]))
+    return result
+
+
+@pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
+def test_spots_outside_nuclei_are_labeled_like_those_inside(naming, monkeypatch):
+    monkeypatch.delenv("LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS", raising=False)
+    monkeypatch.delenv("LOOPTRACE__DISPLAY_PROXIMITY_REJECTS_ANNOTATION", raising=False)
+    labels = labels_by_layer(EXAMPLE_FOLDERS[naming])
+    assert labels[NonNuclearRoi.__name__] == ["t=18", "i=13, t=20"]
+    assert labels[MergedRoi.__name__] == ["i=3, t=13", "i=6, t=16", "i=11, t=19"]
+    # Spots 4, 5, 7, 8 and 12, two of trace 16; one label per distinct text.
+    assert labels[SingletonRoi.__name__] == ["t=14", "t=13", "t=16", "t=17"]
+    assert labels[MergeContributorRoi.__name__] == ["i=101", "i=103", "i=102", "i=100"]
+    assert labels[ProximityRejectedRoi.__name__] is None
+
+
+@pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
+def test_singletons_show_their_index_inside_and_outside_nuclei(naming, monkeypatch):
+    monkeypatch.setenv("LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS", "1")
+    labels = labels_by_layer(EXAMPLE_FOLDERS[naming])
+    assert labels[NonNuclearRoi.__name__] == ["t=18, i=10", "i=13, t=20"]
+    assert labels[SingletonRoi.__name__] == [
+        "t=14, i=4",
+        "t=13, i=5",
+        "t=16, i=7",
+        "t=17, i=8",
+        "t=16, i=12",
+    ]
+
+
+def copy_table_with_trace_ids(folder, target, *, edit_rows=None, drop=()):
+    """Copy a folder's table of spots with trace IDs, with rows edited and columns dropped."""
+    (source,) = folder.glob("*.with_trace_ids.csv")
+    with source.open(newline="") as table:
+        header, *rows = list(csv.reader(table))
+    keep = [i for i, name in enumerate(header) if name not in drop]
+    if edit_rows is not None:
+        rows = [edit_rows(header, row) for row in rows]
+    with (target / source.name).open("w", newline="") as table:
+        csv.writer(table, lineterminator="\n").writerows(
+            [[row[i] for i in keep] for row in [header, *rows]]
+        )
+
+
+@pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
+def test_a_table_without_trace_ids_still_opens(tmp_path, naming, monkeypatch):
+    monkeypatch.delenv("LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS", raising=False)
+    copy_table_with_trace_ids(
+        EXAMPLE_FOLDERS[naming],
+        tmp_path,
+        drop={
+            "trace_id",
+            "trace_group",
+            "trace_partner_indices",
+            "has_all_trace_partners",
+            "traceId",
+            "tracePartners",
+        },
+    )
+    labels = labels_by_layer(tmp_path)
+    # A merge's result still shows its index; a singleton has no label.
+    assert labels == {
+        MergedRoi.__name__: ["i=3", "i=6", "i=11"],
+        SingletonRoi.__name__: None,
+        NonNuclearRoi.__name__: ["", "i=13"],
+    }
+
+
+@pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
+def test_a_spot_without_a_trace_id_has_no_trace_label(tmp_path, naming, monkeypatch):
+    monkeypatch.delenv("LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS", raising=False)
+
+    def blank_trace_of_spot_10(header, row):
+        index = header.index("spot_index" if naming == "0.27.0" else "index")
+        trace = header.index("trace_id" if naming == "0.27.0" else "traceId")
+        return [
+            "" if i == trace and row[index] == "10" else value
+            for i, value in enumerate(row)
+        ]
+
+    copy_table_with_trace_ids(
+        EXAMPLE_FOLDERS[naming], tmp_path, edit_rows=blank_trace_of_spot_10
+    )
+    labels = labels_by_layer(tmp_path)
+    # The others' trace IDs, read as floats beside the blank, show as integers.
+    assert labels[NonNuclearRoi.__name__] == ["", "i=13, t=20"]
+    assert labels[MergedRoi.__name__] == ["i=3, t=13", "i=6, t=16", "i=11, t=19"]

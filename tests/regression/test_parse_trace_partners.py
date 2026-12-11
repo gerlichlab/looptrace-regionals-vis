@@ -51,10 +51,8 @@ def test_parse_succeeds_when_each_roi_has_at_most_one_trace_partner(
     rois_file: Path = tmp_path / "tmp.csv"
     rois_file.write_text(lines)
     rois = _parse_non_contributor_non_proximal_rois(rois_file)
-    observed = {
-        r.id: r.trace_partners for r in rois if isinstance(r, (SingletonRoi, MergedRoi))
-    }
-    assert observed == {3: {5}, 4: set(), 5: {3}, 8: set(), 11: set()}
+    observed = {r.id: r.trace_partners for r in rois}
+    assert observed == {3: {5}, 4: set(), 5: {3}, 8: set(), 10: set(), 11: set()}
 
 
 @pytest.mark.parametrize("naming", EXAMPLE_TABLE_BY_NAMING)
@@ -81,7 +79,13 @@ def test_a_folder_in_which_no_trace_has_more_than_two_spots_is_read(
         NonNuclearRoi.__name__,
     }
     rois = _parse_non_contributor_non_proximal_rois(tmp_path / source.name)
-    observed = {
-        r.id: r.trace_partners for r in rois if isinstance(r, (SingletonRoi, MergedRoi))
+    observed = {r.id: r.trace_partners for r in rois}
+    assert observed == {
+        3: {5},
+        4: set(),
+        5: {3},
+        8: set(),
+        10: set(),
+        11: set(),
+        13: set(),
     }
-    assert observed == {3: {5}, 4: set(), 5: {3}, 8: set(), 11: set()}
