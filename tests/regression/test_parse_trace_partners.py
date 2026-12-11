@@ -13,6 +13,7 @@ import pytest
 
 from looptrace_regionals_vis import get_package_examples_folder
 from looptrace_regionals_vis.reader import (
+    LAYER_NAMES,
     _parse_non_contributor_non_proximal_rois,
     get_reader,
 )
@@ -74,9 +75,9 @@ def test_a_folder_in_which_no_trace_has_more_than_two_spots_is_read(
     layers = read_data(tmp_path)
 
     assert {params["name"] for _, params, _ in layers} == {
-        MergedRoi.__name__,
-        SingletonRoi.__name__,
-        NonNuclearRoi.__name__,
+        LAYER_NAMES[MergedRoi],
+        LAYER_NAMES[SingletonRoi],
+        LAYER_NAMES[NonNuclearRoi],
     }
     rois = _parse_non_contributor_non_proximal_rois(tmp_path / source.name)
     observed = {r.id: r.trace_partners for r in rois}

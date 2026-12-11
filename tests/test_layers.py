@@ -15,7 +15,12 @@ from looptrace_regionals_vis.colors import (
     IBM_PURPLE,
     IBM_YELLOW,
 )
-from looptrace_regionals_vis.reader import COLOR_PARAMS_KEY, LayerParams, get_reader
+from looptrace_regionals_vis.reader import (
+    COLOR_PARAMS_KEY,
+    LAYER_NAMES,
+    LayerParams,
+    get_reader,
+)
 from looptrace_regionals_vis.roi import (
     MergeContributorRoi,
     MergedRoi,
@@ -37,11 +42,11 @@ def test_shapes_are_as_expected():
 def test_colors_are_as_expected(examples_folder):
     # Input data means every ROI type should be found.
     exp_color_by_name = {
-        MergeContributorRoi.__name__: IBM_PURPLE,
-        ProximityRejectedRoi.__name__: IBM_BLUE,
-        NonNuclearRoi.__name__: IBM_ORANGE,
-        SingletonRoi.__name__: IBM_PINK,
-        MergedRoi.__name__: IBM_YELLOW,
+        "merge contributors": IBM_PURPLE,
+        "proximity rejected": IBM_BLUE,
+        "outside nuclei": IBM_ORANGE,
+        "singletons": IBM_PINK,
+        "merged": IBM_YELLOW,
     }
 
     params: list[LayerParams] = determine_parameters(examples_folder)
@@ -94,20 +99,25 @@ def test_spots_outside_nuclei_are_labeled_like_those_inside(naming, monkeypatch)
     monkeypatch.delenv("LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS", raising=False)
     monkeypatch.delenv("LOOPTRACE__DISPLAY_PROXIMITY_REJECTS_ANNOTATION", raising=False)
     labels = labels_by_layer(EXAMPLE_FOLDERS[naming])
-    assert labels[NonNuclearRoi.__name__] == ["t=18", "i=13, t=20"]
-    assert labels[MergedRoi.__name__] == ["i=3, t=13", "i=6, t=16", "i=11, t=19"]
+    assert labels[LAYER_NAMES[NonNuclearRoi]] == ["t=18", "i=13, t=20"]
+    assert labels[LAYER_NAMES[MergedRoi]] == ["i=3, t=13", "i=6, t=16", "i=11, t=19"]
     # Spots 4, 5, 7, 8 and 12, two of trace 16; one label per distinct text.
-    assert labels[SingletonRoi.__name__] == ["t=14", "t=13", "t=16", "t=17"]
-    assert labels[MergeContributorRoi.__name__] == ["i=101", "i=103", "i=102", "i=100"]
-    assert labels[ProximityRejectedRoi.__name__] is None
+    assert labels[LAYER_NAMES[SingletonRoi]] == ["t=14", "t=13", "t=16", "t=17"]
+    assert labels[LAYER_NAMES[MergeContributorRoi]] == [
+        "i=101",
+        "i=103",
+        "i=102",
+        "i=100",
+    ]
+    assert labels[LAYER_NAMES[ProximityRejectedRoi]] is None
 
 
 @pytest.mark.parametrize("naming", EXAMPLE_FOLDERS)
 def test_singletons_show_their_index_inside_and_outside_nuclei(naming, monkeypatch):
     monkeypatch.setenv("LOOPTRACE__DISPLAY_SINGLETON_ROI_IDS", "1")
     labels = labels_by_layer(EXAMPLE_FOLDERS[naming])
-    assert labels[NonNuclearRoi.__name__] == ["t=18, i=10", "i=13, t=20"]
-    assert labels[SingletonRoi.__name__] == [
+    assert labels[LAYER_NAMES[NonNuclearRoi]] == ["t=18, i=10", "i=13, t=20"]
+    assert labels[LAYER_NAMES[SingletonRoi]] == [
         "t=14, i=4",
         "t=13, i=5",
         "t=16, i=7",
@@ -148,9 +158,9 @@ def test_a_table_without_trace_ids_still_opens(tmp_path, naming, monkeypatch):
     labels = labels_by_layer(tmp_path)
     # A merge's result still shows its index; a singleton has no label.
     assert labels == {
-        MergedRoi.__name__: ["i=3", "i=6", "i=11"],
-        SingletonRoi.__name__: None,
-        NonNuclearRoi.__name__: ["", "i=13"],
+        LAYER_NAMES[MergedRoi]: ["i=3", "i=6", "i=11"],
+        LAYER_NAMES[SingletonRoi]: None,
+        LAYER_NAMES[NonNuclearRoi]: ["", "i=13"],
     }
 
 
@@ -171,8 +181,8 @@ def test_a_spot_without_a_trace_id_has_no_trace_label(tmp_path, naming, monkeypa
     )
     labels = labels_by_layer(tmp_path)
     # The others' trace IDs, read as floats beside the blank, show as integers.
-    assert labels[NonNuclearRoi.__name__] == ["", "i=13, t=20"]
-    assert labels[MergedRoi.__name__] == ["i=3, t=13", "i=6, t=16", "i=11, t=19"]
+    assert labels[LAYER_NAMES[NonNuclearRoi]] == ["", "i=13, t=20"]
+    assert labels[LAYER_NAMES[MergedRoi]] == ["i=3, t=13", "i=6, t=16", "i=11, t=19"]
 
 
 # What v0.11.0 built for the example folders, each layer by its color: a digest of
@@ -243,3 +253,14 @@ def test_each_shape_has_its_label(naming, monkeypatch):
         features = cast("dict[str, list[str]]", params["features"])
         shape_types = cast("list[str]", params["shape_type"])
         assert len(features["label"]) == len(data) == len(shape_types)
+
+
+def test_each_layer_is_named_for_the_spots_it_shows():
+    expected = {
+        MergeContributorRoi: "merge contributors",
+        ProximityRejectedRoi: "proximity rejected",
+        NonNuclearRoi: "outside nuclei",
+        SingletonRoi: "singletons",
+        MergedRoi: "merged",
+    }
+    assert expected == LAYER_NAMES

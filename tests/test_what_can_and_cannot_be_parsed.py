@@ -10,7 +10,11 @@ from looptrace_regionals_vis import (
     get_package_examples_folder,
     list_package_example_files,
 )
-from looptrace_regionals_vis.reader import InputFileContentType, get_reader
+from looptrace_regionals_vis.reader import (
+    LAYER_NAMES,
+    InputFileContentType,
+    get_reader,
+)
 from looptrace_regionals_vis.roi import (
     MergeContributorRoi,
     MergedRoi,
@@ -190,7 +194,7 @@ def test_a_single_table_gives_the_layers_of_its_kind(tmp_path, example_file):
     assert read_data is not None
     layers = read_data(tmp_path)
     assert {params["name"] for _, params, _ in layers} == {
-        t.__name__ for t in ROI_TYPES_BY_FILE_TYPE[kind_of(example_file)]
+        LAYER_NAMES[t] for t in ROI_TYPES_BY_FILE_TYPE[kind_of(example_file)]
     }
 
 

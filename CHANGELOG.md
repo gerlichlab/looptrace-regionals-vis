@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+* Each layer of spots is named for the spots it shows, as the user guide's legend names them by their colors: `singletons` (pink), `merged` (yellow), `merge contributors` (purple), `proximity rejected` (blue) and `outside nuclei` (orange), where they were named for the classes that hold them, `SingletonRoi`, `MergedRoi`, `MergeContributorRoi`, `ProximityRejectedRoi` and `NonNuclearRoi` ([issue 33](https://github.com/gerlichlab/looptrace-regionals-vis/issues/33)).
+
 ## [v0.11.0] - 2026-12-11
 
 ### Added

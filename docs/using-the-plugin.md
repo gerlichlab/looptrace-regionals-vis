@@ -28,12 +28,12 @@ The Napari window should have three sliders:
 
 To support the possibility of detecting and visualising spots in multiple channels, we retain data from all imaging channels. We also keep all imaging timepoints for the moment (not just those with regional spot detection), though that may change. 
 
-The spots are color-coded:
-* _Blue_: discarded on account of being too close to another spot
-* _Orange_: outside every nucleus, its nucleus `0`
-* _Pink_: individual (unmerged), and retained
-* _Purple_: merge contributor
-* _Yellow_: resulting from a merge, and retained
+The spots are color-coded, each kind in a layer of its own:
+* _Blue_, `proximity rejected`: discarded on account of being too close to another spot
+* _Orange_, `outside nuclei`: outside every nucleus, its nucleus `0`
+* _Pink_, `singletons`: individual (unmerged), and retained
+* _Purple_, `merge contributors`: merge contributor
+* _Yellow_, `merged`: resulting from a merge, and retained
 
 Not every color need appear. 
 Which spots the table of retained spots holds depends on the analysis run's `nuclei_spot_selection` (`looptrace` 0.27.0 and later): with `inside_nuclei` (`spot_in_nuc: true` before 0.27.0), spots outside nuclei are removed before the table is written, so there are no orange spots; with `outside_nuclei` (`use_only_non_nuclear_spots: true` before 0.27.0), every retained spot is orange; with `all_labeled` (neither setting before 0.27.0), both kinds are there. 

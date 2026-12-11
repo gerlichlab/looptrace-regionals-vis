@@ -43,6 +43,15 @@ Roi = (
 
 # Constants
 COLOR_PARAMS_KEY = "edge_color"
+# Each kind of spot's layer, named for what it shows, as the user guide's legend names
+# the kinds by their colors
+LAYER_NAMES: dict[type[Roi], str] = {
+    MergeContributorRoi: "merge contributors",
+    ProximityRejectedRoi: "proximity rejected",
+    NonNuclearRoi: "outside nuclei",
+    SingletonRoi: "singletons",
+    MergedRoi: "merged",
+}
 SHAPE_PARAMS_KEY = "shape_type"
 TEXT_SIZE = 8
 
@@ -256,7 +265,7 @@ def get_reader(path: PathOrPaths) -> Optional[Reader]:
                 # 2. Build up collection of layer parameters.
                 params: dict[str, object] = {
                     # We need these parameters regardless of the ROI type
-                    "name": roi_type.__name__,
+                    "name": LAYER_NAMES[roi_type],
                     "shape_type": shapes,
                     "face_color": "transparent",
                     COLOR_PARAMS_KEY: layer_color,
